@@ -5,9 +5,11 @@ import (
 	"encoding/csv"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/xuri/excelize/v2"
@@ -72,7 +74,32 @@ func cleanCell(s string) string {
 			v = strconv.FormatFloat(f, 'f', -1, 64)
 		}
 	}
+	// 用原始值读 Excel 后，日期会变成序列号（如 46304.6574074），
+	// 这里转回 "2026-10-14 15:46:40"。
+	if d, ok := excelSerialToTime(v); ok {
+		return d
+	}
 	return v
+}
+
+// excelSerialToTime Excel 日期序列号 → "2006-01-02 15:04:05"。
+//
+// 只认 30000~80000 之间的数字（对应 1982~2119 年），
+// 避免把价格、数量这类普通数字误当日期。
+func excelSerialToTime(v string) (string, bool) {
+	if v == "" {
+		return "", false
+	}
+	f, err := strconv.ParseFloat(v, 64)
+	if err != nil || f < 30000 || f > 80000 {
+		return "", false
+	}
+	// Excel 的日期原点（1900 系统的历史 bug 使 1899-12-30 为第 0 天）
+	base := time.Date(1899, 12, 30, 0, 0, 0, 0, time.UTC)
+	secs := int64((f - math.Floor(f)) * 86400)
+	ts := base.AddDate(0, 0, int(math.Floor(f))).Add(time.Duration(secs) * time.Second)
+	// 序列号都是纯日期或日期时间，按时间格式化
+	return ts.Format("2006-01-02 15:04:05"), true
 }
 
 // readImportFile 读取上传的 xlsx / csv，返回第一个工作表的内容。
@@ -130,7 +157,11 @@ func readXlsxSheets(file io.Reader) ([]importSheet, error) {
 	}
 	var out []importSheet
 	for _, name := range names {
-		rows, err := f.GetRows(name)
+		// RawCellValue：直接取单元格里存的原始字符串。
+		// 微信小店的订单号有 19 位，按浮点读会被四舍五入
+		// （373983898797674368 变成 …3680）。
+		// 代价是日期会读成序列号，在 cleanCell 里再转回日期。
+		rows, err := f.GetRows(name, excelize.Options{RawCellValue: true})
 		if err != nil {
 			continue
 		}
@@ -496,9 +527,12 @@ func (s *Server) handleImportEcOrders(w http.ResponseWriter, r *http.Request) {
 	// （商家应收 / 订购数量 / 京东价），用淘宝的映射去读会读不到
 	// 数量与金额，导进来只有订单号和商品名。
 	detected := ""
-	if isJDOrders(sh) {
+	switch {
+	case isJDOrders(sh):
 		detected = model.EcJD
-	} else if isTaobaoOrders(sh) {
+	case isWechatOrders(sh):
+		detected = model.EcWechat
+	case isTaobaoOrders(sh):
 		detected = model.EcTaobao
 	}
 	rows := make([]service.EcOrderRow, 0, len(sh.Rows))
@@ -506,6 +540,8 @@ func (s *Server) handleImportEcOrders(w http.ResponseWriter, r *http.Request) {
 		switch detected {
 		case model.EcJD:
 			rows = append(rows, jdOrderRow(sh, row))
+		case model.EcWechat:
+			rows = append(rows, wechatOrderRow(sh, row))
 		default:
 			rows = append(rows, taobaoOrderRow(sh, row))
 		}

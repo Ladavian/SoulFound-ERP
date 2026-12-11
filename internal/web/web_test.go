@@ -3970,3 +3970,93 @@ func TestImportEcOrdersDetectsJD(t *testing.T) {
 		t.Errorf("商品ID 应为 10215605168506，实际 %q", it.EcProductID)
 	}
 }
+
+// TestImportWechatFundsPerPeriod 微信小店资金流水按每行记账时间分账期。
+//
+// 微信的资金流水会跨月：货款与补贴在 10 月，技术服务费在 11 月。
+// 之前整份文件用同一个账期，把 10 月的货款记到了 11 月。
+func TestImportWechatFundsPerPeriod(t *testing.T) {
+	h, svc, cfg := testApp(t)
+	ctx := context.Background()
+	cookie := doLogin(t, h, cfg, "admin", "admin123")
+
+	rows := [][]string{
+		{"流水单号", "记账时间", "动帐类型", "收支类型", "收支金额", "关联订单号"},
+		{"1", "2026-10-14 15:42:46", "订单支付", "收入", "304.00", "3739838987976743680"},
+		{"2", "2026-10-14 15:42:48", "平台优惠补贴", "收入", "12.50", "3739838987976743680"},
+		{"3", "2026-11-02 12:44:00", "技术服务费", "支出", "6.33", "3739838987976743680"},
+	}
+	xf := excelize.NewFile()
+	defer func() { _ = xf.Close() }()
+	for i, r := range rows {
+		for j, v := range r {
+			c, _ := excelize.CoordinatesToCellName(j+1, i+1)
+			_ = xf.SetCellValue("Sheet1", c, v)
+		}
+	}
+	buf, err := xf.WriteToBuffer()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var body bytes.Buffer
+	mw := multipart.NewWriter(&body)
+	fw, _ := mw.CreateFormFile("files", "资金流水.xlsx")
+	_, _ = fw.Write(buf.Bytes())
+	_ = mw.WriteField("platform", "wechat")
+	mw.Close()
+
+	req := httptest.NewRequest(http.MethodPost, "/ecommerce/reconcile/import", &body)
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	req.AddCookie(cookie)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("导入应 303，实际 %d", rec.Code)
+	}
+
+	// 10 月：货款 + 补贴；11 月：技术服务费
+	oct, err := svc.Store.ListStatements(ctx, model.EcWechat, "202610")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(oct) != 2 {
+		t.Fatalf("10 月应有 2 份账单（货款/补贴），实际 %d", len(oct))
+	}
+	nov, _ := svc.Store.ListStatements(ctx, model.EcWechat, "202611")
+	if len(nov) != 1 || nov[0].Kind != "微信·技术服务费" {
+		t.Fatalf("11 月应只有技术服务费，实际 %+v", nov)
+	}
+
+	settings, _ := svc.Store.Settings(ctx)
+	rep, err := svc.BuildSettlement(ctx, model.EcWechat, "202610", settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkMoney(t, "微信 10 月 货款", rep.Total.Goods, "304.00")
+	checkMoney(t, "微信 10 月 补贴", rep.Total.Subsidy, "12.50")
+	checkMoney(t, "微信 10 月 销售收入", rep.Total.Revenue, "316.50")
+	// 10 月没有费用，应结 = 销售收入 − 成本(0) − 增值税
+	// 增值税 = 316.50/1.13×13% = 36.41
+	checkMoney(t, "微信 10 月 增值税", rep.Total.VatPayable(rep.Rates), "36.41")
+	checkMoney(t, "微信 10 月 应结", rep.Total.Net(rep.Rates), "280.09")
+
+	// 跨期合并：两个月一起算 = 274.12
+	all, err := svc.BuildSettlementFor(ctx, model.EcWechat, []string{"202610", "202611"}, settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkMoney(t, "微信 两个月合计 应结", all.Total.Net(all.Rates), "274.12")
+}
+
+// checkMoney 按"分"比较金额（web 包本地版本）。
+func checkMoney(t *testing.T, name string, got model.Money, want string) {
+	t.Helper()
+	w := model.MustMoney(want)
+	d := got - w
+	if d < 0 {
+		d = -d
+	}
+	if d > 100 { // 1 分
+		t.Errorf("%s 应为 %s，实际 %s", name, w, got)
+	}
+}

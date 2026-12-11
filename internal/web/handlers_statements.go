@@ -832,6 +832,27 @@ func (s *Server) importOneSheet(r *http.Request, platform, filename string, sh i
 		}
 		return s.saveStatementGroupsSource(r, model.EcJD, jdPeriod, jdSource, label, items)
 	}
+	// 微信小店：资金流水（结算信息）与订单列表
+	if isWechatFunds(sh) {
+		wxPeriod, wxSource, wxItems := wechatStatementRows(sh)
+		if wxPeriod == "" || len(wxItems) == 0 {
+			return []string{label + "：没有可导入的数据行"}
+		}
+		return s.saveStatementGroupsSource(r, model.EcWechat, wxPeriod, wxSource, label, wxItems)
+	}
+	if isWechatOrders(sh) {
+		rows := make([]service.EcOrderRow, 0, len(sh.Rows))
+		for _, row := range sh.Rows {
+			rows = append(rows, wechatOrderRow(sh, row))
+		}
+		summary, err := s.svc.ImportEcOrders(r.Context(), model.EcWechat, rows, userFrom(r))
+		if err != nil {
+			return []string{fmt.Sprintf("%s：微信小店订单导入失败（%v）", label, err)}
+		}
+		return []string{fmt.Sprintf("%s → 微信小店订单 %d 单 / %d 行",
+			label, summary.Orders+summary.OrdersUpd, summary.Items)}
+	}
+
 	// 京东订单明细
 	if isJDOrders(sh) {
 		rows := make([]service.EcOrderRow, 0, len(sh.Rows))
@@ -869,19 +890,32 @@ func (s *Server) saveStatementGroups(r *http.Request, platform, period, label st
 // 对账中心（项目更全）。存储层会保证"月度账单已有的费用项不被
 // 对账中心覆盖"，对账中心独有的费用项照常补进来。
 func (s *Server) saveStatementGroupsSource(r *http.Request, platform, period, source, label string, items []model.EcStatementItem) []string {
+	// 按「账期 + 类型」分组，而不是只按类型：
+	// 微信小店的资金流水会跨月（货款在 10 月、技术服务费在 11 月），
+	// 整份文件用同一个账期会把费用记到错误的月份。
 	grouped := map[string][]model.EcStatementItem{}
 	var order []string
 	for _, it := range items {
-		if _, ok := grouped[it.Kind]; !ok {
-			order = append(order, it.Kind)
+		p := it.Period
+		if p == "" {
+			p = period
 		}
-		grouped[it.Kind] = append(grouped[it.Kind], it)
+		key := p + "|" + it.Kind
+		if _, ok := grouped[key]; !ok {
+			order = append(order, key)
+		}
+		grouped[key] = append(grouped[key], it)
 	}
 	var out []string
-	for _, k := range order {
-		list := grouped[k]
+	for _, key := range order {
+		list := grouped[key]
+		p := list[0].Period
+		if p == "" {
+			p = period
+		}
+		k := list[0].Kind
 		st := &model.EcStatement{
-			Platform: platform, Period: period, Kind: k, Source: source,
+			Platform: platform, Period: p, Kind: k, Source: source,
 			Direction: list[0].Direction, FileName: label, RowCount: len(list),
 		}
 		for _, it := range list {
@@ -892,7 +926,7 @@ func (s *Server) saveStatementGroupsSource(r *http.Request, platform, period, so
 			continue
 		}
 		out = append(out, fmt.Sprintf("%s → %s %s %s（%d 行）",
-			label, model.PeriodLabel(period), model.StmtKindLabel(k), st.Amount, len(list)))
+			label, model.PeriodLabel(p), model.StmtKindLabel(k), st.Amount, len(list)))
 		// 对账中心与月度账单都有的费用项，按订单号比一遍，防止有错
 		if source == model.StmtSourceReconcile {
 			if checks, err := s.svc.CompareStatement(r.Context(), platform, period, k, source, list); err == nil && len(checks) > 0 {
