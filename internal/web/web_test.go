@@ -3971,11 +3971,13 @@ func TestImportEcOrdersDetectsJD(t *testing.T) {
 	}
 }
 
-// TestImportWechatFundsPerPeriod 微信小店资金流水按每行记账时间分账期。
+// TestImportWechatFundsUnifiedPeriod 微信小店同一订单统一归到技术服务费月份。
 //
-// 微信的资金流水会跨月：货款与补贴在 10 月，技术服务费在 11 月。
-// 之前整份文件用同一个账期，把 10 月的货款记到了 11 月。
-func TestImportWechatFundsPerPeriod(t *testing.T) {
+// 微信的货款在订单月（10 月）入账，技术服务费要到确认收货后的
+// 结算日（11 月 2 日）才扣。若各按自己的记账时间，同一订单会被
+// 拆到两个月的账单里，看不出这单的真实利润。
+// 用户要求：按订单的技术服务费月份定性。
+func TestImportWechatFundsUnifiedPeriod(t *testing.T) {
 	h, svc, cfg := testApp(t)
 	ctx := context.Background()
 	cookie := doLogin(t, h, cfg, "admin", "admin123")
@@ -4014,38 +4016,29 @@ func TestImportWechatFundsPerPeriod(t *testing.T) {
 		t.Fatalf("导入应 303，实际 %d", rec.Code)
 	}
 
-	// 10 月：货款 + 补贴；11 月：技术服务费
-	oct, err := svc.Store.ListStatements(ctx, model.EcWechat, "202610")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(oct) != 2 {
-		t.Fatalf("10 月应有 2 份账单（货款/补贴），实际 %d", len(oct))
+	// 全部落在 11 月（技术服务费的月份），10 月没有
+	oct, _ := svc.Store.ListStatements(ctx, model.EcWechat, "202610")
+	if len(oct) != 0 {
+		t.Errorf("10 月不该有账单（应统一归到技术服务费所在的 11 月），实际 %d 份", len(oct))
 	}
 	nov, _ := svc.Store.ListStatements(ctx, model.EcWechat, "202611")
-	if len(nov) != 1 || nov[0].Kind != "微信·技术服务费" {
-		t.Fatalf("11 月应只有技术服务费，实际 %+v", nov)
+	if len(nov) != 3 {
+		t.Fatalf("11 月应有 3 份账单（货款/补贴/技术服务费），实际 %d", len(nov))
 	}
 
 	settings, _ := svc.Store.Settings(ctx)
-	rep, err := svc.BuildSettlement(ctx, model.EcWechat, "202610", settings)
+	rep, err := svc.BuildSettlement(ctx, model.EcWechat, "202611", settings)
 	if err != nil {
 		t.Fatal(err)
 	}
-	checkMoney(t, "微信 10 月 货款", rep.Total.Goods, "304.00")
-	checkMoney(t, "微信 10 月 补贴", rep.Total.Subsidy, "12.50")
-	checkMoney(t, "微信 10 月 销售收入", rep.Total.Revenue, "316.50")
-	// 10 月没有费用，应结 = 销售收入 − 成本(0) − 增值税
-	// 增值税 = 316.50/1.13×13% = 36.41
-	checkMoney(t, "微信 10 月 增值税", rep.Total.VatPayable(rep.Rates), "36.41")
-	checkMoney(t, "微信 10 月 应结", rep.Total.Net(rep.Rates), "280.09")
-
-	// 跨期合并：两个月一起算 = 274.12
-	all, err := svc.BuildSettlementFor(ctx, model.EcWechat, []string{"202610", "202611"}, settings)
-	if err != nil {
-		t.Fatal(err)
-	}
-	checkMoney(t, "微信 两个月合计 应结", all.Total.Net(all.Rates), "274.12")
+	checkMoney(t, "微信 货款", rep.Total.Goods, "304.00")
+	checkMoney(t, "微信 补贴", rep.Total.Subsidy, "12.50")
+	checkMoney(t, "微信 销售收入", rep.Total.Revenue, "316.50")
+	checkMoney(t, "微信 平台费用", rep.Total.BorneFee, "6.33")
+	// 增值税 = 316.50/1.13×13% − 6.33/1.06×6% = 36.41 − 0.36
+	checkMoney(t, "微信 应交增值税", rep.Total.VatPayable(rep.Rates), "36.05")
+	// 应结 = 316.50 − 6.33 − 36.05 = 274.12
+	checkMoney(t, "微信 应结", rep.Total.Net(rep.Rates), "274.12")
 }
 
 // checkMoney 按"分"比较金额（web 包本地版本）。

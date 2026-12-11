@@ -385,6 +385,7 @@ func (s *Store) StatementSettlement(ctx context.Context, platform, period string
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT si.kind, si.direction, si.order_no, si.sub_order_no, si.title, si.ec_product_id,
 		       COALESCE(si.qty, 0), si.amount, si.advance_amount, COALESCE(si.refund_amount, 0),
+		       COALESCE(oi.qty, 0),
 		       oi.product_id, COALESCE(p.name, ''), COALESCE(p.ec_cost, 0)
 		  FROM ec_statement_items si
 		  `+statementOrderJoin+`
@@ -405,12 +406,14 @@ func (s *Store) StatementSettlement(ctx context.Context, platform, period string
 			amount                                 model.Money
 			advance                                model.Money
 			refund                                 model.Money
+			orderQty                               model.Qty
 			productID                              *int64
 			productName                            string
 			unitCost                               model.Money
 		)
 		if err := rows.Scan(&kind, &dir, &orderNo, &subNo, &title, &ecID,
-			&qty, &amount, &advance, &refund, &productID, &productName, &unitCost); err != nil {
+			&qty, &amount, &advance, &refund, &orderQty,
+			&productID, &productName, &unitCost); err != nil {
 			return nil, nil, err
 		}
 		// 没有订单号的：整期一笔的费用或收入，单独归集
@@ -438,6 +441,11 @@ func (s *Store) StatementSettlement(ctx context.Context, platform, period string
 		// 数量只认「交易货款」行：
 		// 费用行也有数量（基础软件服务费、消费券等各是 1），
 		// 如果让它们覆盖，2 瓶的订单会被改成 1 瓶，成本就少算一半。
+		if qty == 0 && kind == model.StmtGoodsPayment && orderQty > 0 {
+			// 有些平台的账单不带数量（微信小店的资金流水只有金额），
+			// 这时用订单明细里的数量兜底，否则成本会算成 0。
+			qty = orderQty
+		}
 		if qty > 0 && kind == model.StmtGoodsPayment {
 			// 退款订单不能按原始数量算成本。
 			//

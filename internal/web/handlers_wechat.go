@@ -110,5 +110,44 @@ func wechatStatementRows(sh importSheet) (period string, source string, items []
 		}
 		items = append(items, it)
 	}
+	// 同一订单的各笔动账统一归到「技术服务费」所在的月份。
+	//
+	// 微信的货款在订单月（如 10 月）入账，技术服务费/佣金要到
+	// 确认收货后的结算日（如 11 月 2 日）才扣。若各按自己的记账时间，
+	// 同一订单会被拆到两个月的账单里，看不出这单的真实利润。
+	// 所以按订单整体归到技术服务费的月份；没有技术服务费的，
+	// 取该订单最晚的那笔。
+	feePeriod := map[string]string{}
+	maxPeriod := map[string]string{}
+	for _, it := range items {
+		if it.OrderNo == "" {
+			continue
+		}
+		if it.Kind == "微信·技术服务费" && feePeriod[it.OrderNo] == "" {
+			feePeriod[it.OrderNo] = it.Period
+		}
+		if it.Period > maxPeriod[it.OrderNo] {
+			maxPeriod[it.OrderNo] = it.Period
+		}
+	}
+	for i := range items {
+		o := items[i].OrderNo
+		if o == "" {
+			continue
+		}
+		if p := feePeriod[o]; p != "" {
+			items[i].Period = p
+		} else if p := maxPeriod[o]; p != "" {
+			items[i].Period = p
+		}
+	}
+	// 整份文件的默认账期取最早的一个（只在调用方兜底用）
+	if period == "" {
+		for _, it := range items {
+			if it.Period != "" && (period == "" || it.Period < period) {
+				period = it.Period
+			}
+		}
+	}
 	return period, source, items
 }
