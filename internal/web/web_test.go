@@ -3894,3 +3894,79 @@ func TestSummaryExportFormulasEvaluate(t *testing.T) {
 		}
 	}
 }
+
+// TestImportEcOrdersDetectsJD 京东订单文件要走京东的列名映射。
+//
+// 用户把京东订单导出（列名是 商家应收 / 订购数量 / 京东价）
+// 从「电商订单导入」入口传进来，结果只有订单号和商品名，
+// 数量与金额全是 0——因为那个入口原来固定用淘宝的列名映射。
+// 现在按文件内容自动识别平台与映射。
+func TestImportEcOrdersDetectsJD(t *testing.T) {
+	h, svc, cfg := testApp(t)
+	ctx := context.Background()
+	cookie := doLogin(t, h, cfg, "admin", "admin123")
+
+	// 造一个京东订单导出（列名与真实文件一致）
+	rows := [][]string{
+		{"订单号", "商品ID", "商品名称", "订购数量", "支付方式", "下单时间",
+			"京东价", "订单金额", "商家应收", "订单状态"},
+		{"3659447001368108", "10215605168506", "PondView邦得唯优冰酒", "1",
+			"在线支付", "2026-10-22 22:22:15", "429", "429", "279", "完成"},
+	}
+	xf := excelize.NewFile()
+	defer func() { _ = xf.Close() }()
+	for i, r := range rows {
+		for j, v := range r {
+			cell, _ := excelize.CoordinatesToCellName(j+1, i+1)
+			_ = xf.SetCellValue("Sheet1", cell, v)
+		}
+	}
+	buf, err := xf.WriteToBuffer()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var body bytes.Buffer
+	mw := multipart.NewWriter(&body)
+	fw, err := mw.CreateFormFile("file", "132113.xlsx")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fw.Write(buf.Bytes()); err != nil {
+		t.Fatal(err)
+	}
+	_ = mw.WriteField("platform", "taobao")
+	mw.Close()
+
+	req := httptest.NewRequest(http.MethodPost, "/import/ec-orders", &body)
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	req.AddCookie(cookie)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("导入应 303，实际 %d，body=%s", rec.Code, firstChars(rec.Body.String(), 300))
+	}
+	orders, err := svc.Store.ListEcOrders(ctx, store.EcOrderFilter{Platform: model.EcJD})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(orders) != 1 {
+		t.Fatalf("应导入 1 张京东订单，实际 %d", len(orders))
+	}
+	items := orders[0].Items
+	if len(items) != 1 {
+		t.Fatalf("应有 1 行明细，实际 %d", len(items))
+	}
+	it := items[0]
+	if it.Qty != model.MustQty("1") {
+		t.Errorf("数量应为 1，实际 %s（用淘宝映射读会读成 0）", it.Qty)
+	}
+	if it.PaidAmount != model.MustMoney("279") {
+		t.Errorf("实付金额应为 279，实际 %s", it.PaidAmount)
+	}
+	if it.UnitPrice != model.MustMoney("429") {
+		t.Errorf("京东价应为 429，实际 %s", it.UnitPrice)
+	}
+	if it.EcProductID != "10215605168506" {
+		t.Errorf("商品ID 应为 10215605168506，实际 %q", it.EcProductID)
+	}
+}

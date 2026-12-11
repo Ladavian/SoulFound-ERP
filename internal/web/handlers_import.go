@@ -487,13 +487,31 @@ func (s *Server) handleImportEcOrders(w http.ResponseWriter, r *http.Request) {
 	if platform == "" {
 		platform = model.EcTaobao
 	}
+	requested := platform // 记下用户选的平台，用于提示"已按文件内容识别"
 	sh, ok := importUpload(w, r)
 	if !ok {
 		return
 	}
+	// 自动识别订单导出格式：京东的订单明细列名与淘宝不同
+	// （商家应收 / 订购数量 / 京东价），用淘宝的映射去读会读不到
+	// 数量与金额，导进来只有订单号和商品名。
+	detected := ""
+	if isJDOrders(sh) {
+		detected = model.EcJD
+	} else if isTaobaoOrders(sh) {
+		detected = model.EcTaobao
+	}
 	rows := make([]service.EcOrderRow, 0, len(sh.Rows))
 	for _, row := range sh.Rows {
-		rows = append(rows, taobaoOrderRow(sh, row))
+		switch detected {
+		case model.EcJD:
+			rows = append(rows, jdOrderRow(sh, row))
+		default:
+			rows = append(rows, taobaoOrderRow(sh, row))
+		}
+	}
+	if detected != "" {
+		platform = detected
 	}
 	summary, err := s.svc.ImportEcOrders(r.Context(), platform, rows, userFrom(r))
 	if err != nil {
@@ -501,6 +519,9 @@ func (s *Server) handleImportEcOrders(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	msg := fmt.Sprintf("导入完成：%d 张订单 / %d 行明细", summary.Orders+summary.OrdersUpd, summary.Items)
+	if detected != "" && detected != requested {
+		msg += fmt.Sprintf("；文件内容是%s订单，已按%s导入", model.EcPlatformLabel(detected), model.EcPlatformLabel(detected))
+	}
 	if summary.Unmatched > 0 {
 		msg += fmt.Sprintf("；还有 %d 种商品没绑定产品，请在下方绑定", len(summary.UnmatchedEc))
 	}
@@ -557,4 +578,11 @@ func (s *Server) handleEcUnbind(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.ok(w, r, "/ecommerce", "已解绑，对应订单明细的绑定也一起松开了")
+}
+
+// isTaobaoOrders 淘宝订单导出表。
+func isTaobaoOrders(sh importSheet) bool {
+	j := strings.Join(sh.Headers, " ")
+	return strings.Contains(j, "商品标题") || strings.Contains(j, "买家实付金额") ||
+		strings.Contains(j, "子订单编号")
 }
