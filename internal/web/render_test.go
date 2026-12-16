@@ -973,3 +973,46 @@ func TestRadioModelUsesStringValue(t *testing.T) {
 	}
 	t.Logf("已检查 %d 个 radio 的绑定方式", checked)
 }
+
+// TestTemplatesHaveBalancedDivs 模板里的 <div> 与 </div> 数量必须配对。
+//
+// 踩过：给团单表单删「发货仓」字段时多删/多留了一个 </div>，
+// 把 x-data 作用域提前闭合，订单明细卡片落到作用域外，
+// 「添加一行」与方法全部失效，用户连单子都录不了。
+// Go 模板解析不管 HTML 标签平衡，Alpine 作用域测试又对组件式
+// x-data（groupLines(...)）跳过校验，所以一路绿灯。
+func TestTemplatesHaveBalancedDivs(t *testing.T) {
+	root := "templates"
+	if _, err := os.Stat(root); err != nil {
+		root = "../assets/templates"
+	}
+	openRe := regexp.MustCompile(`(?i)<div[\s>]`)
+	closeRe := regexp.MustCompile(`(?i)</div\s*>`)
+	files := 0
+	err := filepath.Walk(root, func(path string, info os.FileInfo, err error) error {
+		if err != nil || info.IsDir() || !strings.HasSuffix(path, ".html") {
+			return err
+		}
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		src := string(raw)
+		// 去掉注释，避免注释里的标签干扰计数
+		src = regexp.MustCompile(`(?s)<!--.*?-->`).ReplaceAllString(src, "")
+		o := len(openRe.FindAllString(src, -1))
+		c := len(closeRe.FindAllString(src, -1))
+		files++
+		if o != c {
+			t.Errorf("%s 的 <div> 与 </div> 不配对：开 %d 个，闭 %d 个（多一个 </div> 会把 x-data 作用域提前闭合）",
+				strings.TrimPrefix(path, root+string(filepath.Separator)), o, c)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if files == 0 {
+		t.Fatal("没找到模板文件")
+	}
+}
