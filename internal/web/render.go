@@ -94,7 +94,8 @@ func (r *Renderer) funcs() template.FuncMap {
 				model.TaxOf(creditable, r.Platform)
 			return d.Revenue - d.Cost - vat - d.FeeTotal
 		},
-		"add2": func(a, b model.Money) model.Money { return a + b },
+		"groupStockLabel": model.GroupStockLabel,
+		"add2":            func(a, b model.Money) model.Money { return a + b },
 		// 侧栏「电商账单」的子菜单
 		"ecNav": func() []map[string]any { return ecNavItems },
 		// 金额与数量。负数把负号放在货币符号前：-¥123.45，而不是 ¥-123.45

@@ -272,6 +272,7 @@ func (s *Server) handleGroupOrderSave(w http.ResponseWriter, r *http.Request) {
 		OrderDate:    f.Str("order_date"),
 		ShipDate:     f.Str("ship_date"),
 		Warehouse:    f.Str("warehouse"),
+		StockSource:  f.Str("stock_source"),
 		Discount:     f.Money("discount", "优惠"),
 		ExtraFee:     f.Money("extra_fee", "其它费用"),
 		Note:         f.Str("note"),

@@ -32,6 +32,7 @@ type GroupOrderInput struct {
 	OrderDate    string
 	ShipDate     string
 	Warehouse    string
+	StockSource  string // transit=大仓（不动库存） / system=本系统仓库（出货扣库存）
 	Discount     model.Money
 	ExtraFee     model.Money
 	Note         string
@@ -89,6 +90,7 @@ func (s *Service) SaveGroupOrder(ctx context.Context, id int64, in GroupOrderInp
 		OrderDate:    strings.TrimSpace(in.OrderDate),
 		ShipDate:     strings.TrimSpace(in.ShipDate),
 		Warehouse:    strings.TrimSpace(in.Warehouse),
+		StockSource:  in.StockSource,
 		Discount:     in.Discount,
 		ExtraFee:     in.ExtraFee,
 		Note:         strings.TrimSpace(in.Note),
@@ -106,6 +108,9 @@ func (s *Service) SaveGroupOrder(ctx context.Context, id int64, in GroupOrderInp
 		}
 	}
 
+	if order.StockSource != model.GroupStockSystem {
+		order.StockSource = model.GroupStockTransit
+	}
 	items := make([]model.GroupOrderItem, 0, len(in.Items))
 	for i, it := range in.Items {
 		// 没填成本时用产品当前平均成本兜底（没有平均成本就用参考成本），
@@ -144,6 +149,9 @@ func (s *Service) SaveGroupOrder(ctx context.Context, id int64, in GroupOrderInp
 		}
 		if current.Status == model.GroupCancelled {
 			return 0, UserErrf("已取消的团单不能再修改")
+		}
+		if current.Status == model.GroupShipped && current.StockSource == model.GroupStockSystem {
+			return 0, UserErrf("已出货的团单已扣减库存，要修改请先把状态改回「已确认」，库存会自动回滚")
 		}
 	}
 
@@ -200,13 +208,79 @@ func (s *Service) SetGroupOrderStatus(ctx context.Context, id int64, status stri
 	if order.Status == status {
 		return UserErrf("状态没有变化")
 	}
-	return s.Store.Tx(ctx, func(tx *sql.Tx) error {
+	// 只有"本系统仓库"的团单才动库存：进入「已出货」扣，离开「已出货」回滚。
+	wasShipped := order.Status == model.GroupShipped
+	nowShipped := status == model.GroupShipped
+	needStock := order.StockSource == model.GroupStockSystem && wasShipped != nowShipped
+	sign := -1 // 进入已出货 = 出库（负）
+	if wasShipped && !nowShipped {
+		sign = 1 // 退回 = 回滚
+	}
+	var userID *int64
+	if user != nil {
+		uid := user.ID
+		userID = &uid
+	}
+	// 注意：Settings 必须在事务外读。
+	// 连接池上限是 1，事务已经占着唯一连接，
+	// 在事务里再走连接池会一直等不到连接（请求会卡到超时，状态也改不了）。
+	var allowNegative bool
+	if needStock {
+		cfg, err := s.Store.Settings(ctx)
+		if err != nil {
+			return err
+		}
+		allowNegative = cfg.AllowNegative
+	}
+	err = s.Store.Tx(ctx, func(tx *sql.Tx) error {
 		if err := s.Store.SetGroupOrderStatus(ctx, tx, id, status); err != nil {
 			return err
+		}
+		if needStock {
+			poster := s.NewPoster(ctx, tx, allowNegative)
+			ref := id
+			for _, it := range order.Items {
+				if it.ProductID == nil || it.Qty == 0 {
+					continue
+				}
+				reason := model.ReasonGroupSale
+				qty := it.Qty
+				if sign > 0 {
+					// 回滚时记成调整原因，方便区分"出货"与"回滚"
+					reason = model.ReasonReturnIn
+				} else {
+					qty = -qty
+				}
+				if _, err := poster.Post(PostRequest{
+					ProductID:  *it.ProductID,
+					Qty:        qty,
+					OccurredOn: shippedDate(order),
+					Reason:     reason,
+					RefType:    "grouporder",
+					RefID:      &ref,
+					RefCode:    order.Code,
+					Note:       order.CustomerName + " 团单出货",
+					UserID:     userID,
+				}); err != nil {
+					return err
+				}
+			}
 		}
 		return s.Store.Log(ctx, tx, user, "团单状态", "grouporder", &id,
 			order.StatusLabel()+" → "+model.GroupStatusLabel(status))
 	})
+	return err
+}
+
+// shippedDate 团单出货日期（没有就取下单日期，再没有就今天）。
+func shippedDate(o *model.GroupOrder) string {
+	if o.ShipDate != "" {
+		return o.ShipDate
+	}
+	if o.OrderDate != "" {
+		return o.OrderDate
+	}
+	return store.Today()
 }
 
 // DeleteGroupOrder 删除团单。

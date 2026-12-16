@@ -10,7 +10,7 @@ import (
 )
 
 const groupCols = `g.id, g.code, g.customer_id, g.customer_name, g.contact, g.phone,
-	g.order_date, g.ship_date, g.warehouse, g.status, g.discount, g.extra_fee,
+	g.order_date, g.ship_date, g.warehouse, g.stock_source, g.status, g.discount, g.extra_fee,
 	g.note, g.created_by, COALESCE(NULLIF(u.full_name, ''), u.username, ''),
 	g.created_at, g.updated_at`
 
@@ -20,7 +20,7 @@ const groupFrom = ` FROM group_orders g
 func scanGroupOrder(row interface{ Scan(...any) error }) (*model.GroupOrder, error) {
 	var o model.GroupOrder
 	err := row.Scan(&o.ID, &o.Code, &o.CustomerID, &o.CustomerName, &o.Contact, &o.Phone,
-		&o.OrderDate, &o.ShipDate, &o.Warehouse, &o.Status, &o.Discount, &o.ExtraFee,
+		&o.OrderDate, &o.ShipDate, &o.Warehouse, &o.StockSource, &o.Status, &o.Discount, &o.ExtraFee,
 		&o.Note, &o.CreatedBy, &o.CreatedByName, &o.CreatedAt, &o.UpdatedAt)
 	if err != nil {
 		return nil, err
@@ -184,11 +184,11 @@ func (s *Store) attachGroupItems(ctx context.Context, list []model.GroupOrder) e
 func (s *Store) InsertGroupOrder(ctx context.Context, tx DBTX, o *model.GroupOrder) (int64, error) {
 	res, err := tx.ExecContext(ctx,
 		`INSERT INTO group_orders(code, customer_id, customer_name, contact, phone,
-		        order_date, ship_date, warehouse, status, discount, extra_fee, note,
+		        order_date, ship_date, warehouse, stock_source, status, discount, extra_fee, note,
 		        created_by, created_at, updated_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		o.Code, o.CustomerID, o.CustomerName, o.Contact, o.Phone,
-		o.OrderDate, o.ShipDate, o.Warehouse, o.Status, int64(o.Discount), int64(o.ExtraFee),
+		o.OrderDate, o.ShipDate, o.Warehouse, o.StockSource, o.Status, int64(o.Discount), int64(o.ExtraFee),
 		o.Note, o.CreatedBy, Now(), Now())
 	if err != nil {
 		return 0, err
@@ -200,11 +200,12 @@ func (s *Store) InsertGroupOrder(ctx context.Context, tx DBTX, o *model.GroupOrd
 func (s *Store) UpdateGroupOrder(ctx context.Context, tx DBTX, o *model.GroupOrder) error {
 	_, err := tx.ExecContext(ctx,
 		`UPDATE group_orders SET customer_id = ?, customer_name = ?, contact = ?, phone = ?,
-		        order_date = ?, ship_date = ?, warehouse = ?, discount = ?, extra_fee = ?,
-		        note = ?, updated_at = ?
+		        order_date = ?, ship_date = ?, warehouse = ?, stock_source = ?,
+		        discount = ?, extra_fee = ?, note = ?, updated_at = ?
 		 WHERE id = ?`,
 		o.CustomerID, o.CustomerName, o.Contact, o.Phone,
-		o.OrderDate, o.ShipDate, o.Warehouse, int64(o.Discount), int64(o.ExtraFee),
+		o.OrderDate, o.ShipDate, o.Warehouse, o.StockSource,
+		int64(o.Discount), int64(o.ExtraFee),
 		o.Note, Now(), o.ID)
 	return err
 }

@@ -469,6 +469,17 @@ ALTER TABLE ec_orders ADD COLUMN settle_mode TEXT NOT NULL DEFAULT 'platform';
 CREATE INDEX IF NOT EXISTS idx_ec_orders_settle ON ec_orders(platform, settle_mode);
 `
 
+// migrationV20 团单的库存来源。
+//
+// 团单原来一律"大仓发货、不动库存"；但有时货其实是从自己系统管理的
+// 仓库出的，需要扣减系统库存。所以加一个来源：
+//
+//	transit = 大仓发货（默认，不动库存）
+//	system  = 本系统仓库（出货时扣库存）
+const migrationV20 = `
+ALTER TABLE group_orders ADD COLUMN stock_source TEXT NOT NULL DEFAULT 'transit';
+`
+
 // migrations 按顺序执行的迁移脚本。新增结构或数据变更时在末尾追加一段 SQL，
 // 已执行过的版本不会重复执行（版本号记录在 schema_meta 表）。
 var migrations = []string{
@@ -491,4 +502,5 @@ var migrations = []string{
 	migrationV17,
 	migrationV18,
 	migrationV19,
+	migrationV20,
 }

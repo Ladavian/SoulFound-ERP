@@ -23,7 +23,8 @@
 <div class="alert alert--info">
   {{template "icon" "info"}}
   <div class="alert__body">
-    这是<strong>记录留存</strong>用的销售订单：货由{{if $o.Warehouse}}{{$o.Warehouse}}{{else}}大仓{{end}}发出，
+    库存来源：<strong>{{groupStockLabel $o.StockSource}}</strong>{{if eq $o.StockSource "system"}}（出货时扣减库存，退回状态自动回滚）{{else}}（只做记录，不动本系统库存）{{end}}。
+    发货仓{{if $o.Warehouse}}：{{$o.Warehouse}}{{end}}。
     <strong>不关联本系统的库存</strong>，也不会出现在库存流水里。
   </div>
 </div>

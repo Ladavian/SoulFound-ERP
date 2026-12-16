@@ -377,6 +377,7 @@ const (
 	ReasonAdjustOut     = "adjust_out"     // 盘亏/调整减少
 	ReasonReturnIn      = "return_in"      // 退货入库
 	ReasonDirectSale    = "direct_sale"    // 销售出库（市集之外的直销）
+	ReasonGroupSale     = "group_order"    // 线下团单出货
 	ReasonTransferOut   = "transfer_out"   // 调拨出库（发到别处仓库）
 	ReasonMarketCarry   = "market_carry"   // 市集备货出库（货已带离仓库，结算时对冲回来）
 	ReasonMarketSale    = "market_sale"    // 市集销售
@@ -393,6 +394,7 @@ var ReasonLabels = map[string]string{
 	ReasonAdjustOut:     "盘点调减",
 	ReasonReturnIn:      "退货入库",
 	ReasonDirectSale:    "销售出库",
+	ReasonGroupSale:     "团单出货",
 	ReasonTransferOut:   "调拨出库",
 	ReasonMarketCarry:   "市集备货",
 	ReasonMarketSale:    "市集销售",

@@ -37,6 +37,26 @@ func GroupStatusLabel(status string) string {
 	return status
 }
 
+// 团单的库存来源。
+const (
+	GroupStockTransit = "transit" // 大仓发货：不经过本系统仓库，不动库存
+	GroupStockSystem  = "system"  // 本系统仓库：出货时扣减库存
+)
+
+// GroupStockLabel 库存来源中文名。
+func GroupStockLabel(v string) string {
+	if v == GroupStockSystem {
+		return "本系统仓库"
+	}
+	return "大仓"
+}
+
+// GroupStockOptions 库存来源选项。
+var GroupStockOptions = []Option{
+	{GroupStockTransit, "大仓（不动本系统库存）"},
+	{GroupStockSystem, "本系统仓库（出货时扣库存）"},
+}
+
 // GroupOrder 线下大团单。
 //
 // 这类订单由大仓发货，不经过本系统的仓库，因此**不产生任何库存流水**，
@@ -51,6 +71,7 @@ type GroupOrder struct {
 	OrderDate     string
 	ShipDate      string
 	Warehouse     string
+	StockSource   string // transit=大仓 / system=本系统仓库
 	Status        string
 	Discount      Money // 整单优惠
 	ExtraFee      Money // 运费等其它费用
