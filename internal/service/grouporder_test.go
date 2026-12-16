@@ -95,4 +95,29 @@ func TestGroupOrderSystemStock(t *testing.T) {
 	if got := stock(); got != 100 {
 		t.Errorf("大仓来源不该动库存，实际 %.2f", got)
 	}
+
+	// 草稿直接改成「已完成」也要扣（用户实测：跳过"已出货"导致不扣）
+	id3, err := svc.SaveGroupOrder(ctx, 0, GroupOrderInput{
+		CustomerName: "直完成客户", StockSource: model.GroupStockSystem,
+		Items: []GroupItemInput{{
+			ProductID: &pid, ProductName: "团单测试品",
+			Qty: model.MustQty("7"), UnitPrice: model.MustMoney("100"),
+		}},
+	}, admin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.SetGroupOrderStatus(ctx, id3, model.GroupDone, admin); err != nil {
+		t.Fatal(err)
+	}
+	if got := stock(); got != 93 {
+		t.Errorf("草稿→已完成应扣 7（100→93），实际 %.2f", got)
+	}
+	// 改成已取消 → 回滚
+	if err := svc.SetGroupOrderStatus(ctx, id3, model.GroupCancelled, admin); err != nil {
+		t.Fatal(err)
+	}
+	if got := stock(); got != 100 {
+		t.Errorf("改成已取消应回滚到 100，实际 %.2f", got)
+	}
 }

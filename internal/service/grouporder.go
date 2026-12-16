@@ -150,7 +150,7 @@ func (s *Service) SaveGroupOrder(ctx context.Context, id int64, in GroupOrderInp
 		if current.Status == model.GroupCancelled {
 			return 0, UserErrf("已取消的团单不能再修改")
 		}
-		if current.Status == model.GroupShipped && current.StockSource == model.GroupStockSystem {
+		if (current.Status == model.GroupShipped || current.Status == model.GroupDone) && current.StockSource == model.GroupStockSystem {
 			return 0, UserErrf("已出货的团单已扣减库存，要修改请先把状态改回「已确认」，库存会自动回滚")
 		}
 	}
@@ -208,12 +208,21 @@ func (s *Service) SetGroupOrderStatus(ctx context.Context, id int64, status stri
 	if order.Status == status {
 		return UserErrf("状态没有变化")
 	}
-	// 只有"本系统仓库"的团单才动库存：进入「已出货」扣，离开「已出货」回滚。
-	wasShipped := order.Status == model.GroupShipped
-	nowShipped := status == model.GroupShipped
-	needStock := order.StockSource == model.GroupStockSystem && wasShipped != nowShipped
-	sign := -1 // 进入已出货 = 出库（负）
-	if wasShipped && !nowShipped {
+	// 只有"本系统仓库"的团单才动库存。
+	//
+	// 出库的判定：状态到了「已出货」或「已完成」都算货已出库。
+	// 之前只认「已出货」这一个中间态，草稿→已完成 会直接跳过去，
+	// 库存一点没扣（用户实测就是这样，改「已完成」也不动库存）。
+	// 现在按"是否已经出库"这个布尔值比较：没出库→已出库 就扣，
+	// 已出库→没出库（退回/取消）就回滚。
+	isOut := func(st string) bool {
+		return st == model.GroupShipped || st == model.GroupDone
+	}
+	wasOut := isOut(order.Status)
+	nowOut := isOut(status)
+	needStock := order.StockSource == model.GroupStockSystem && wasOut != nowOut
+	sign := -1 // 变成已出库 = 出库（负）
+	if wasOut && !nowOut {
 		sign = 1 // 退回 = 回滚
 	}
 	var userID *int64
