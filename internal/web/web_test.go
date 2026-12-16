@@ -2906,10 +2906,15 @@ func TestGroupOrderFormSubmitsLines(t *testing.T) {
 	}
 
 	// 客户与日期字段照旧可提交
-	for _, field := range []string{"customer_id", "customer_name", "order_date", "warehouse", "discount", "extra_fee"} {
+	// 客户、日期、库存来源（原来分开的"发货仓"已合并进"库存来源"）
+	for _, field := range []string{"customer_id", "customer_name", "order_date", "stock_source", "discount", "extra_fee"} {
 		if !strings.Contains(page, `name="`+field+`"`) {
 			t.Errorf("表单缺少字段 %s", field)
 		}
+	}
+	// 库存来源下拉必须真的渲染出选项（曾经只给了 select 没给选项，用户选不了）
+	if !strings.Contains(page, `value="transit"`) || !strings.Contains(page, `value="system"`) {
+		t.Error("库存来源下拉缺少选项（transit / system）")
 	}
 }
 

@@ -170,6 +170,8 @@ func (s *Server) handleGroupOrderForm(w http.ResponseWriter, r *http.Request) {
 	page["IsNew"] = isNew
 	page["FormAction"] = action
 	page["Products"] = items
+	// 库存来源选项（大仓 / 本系统仓库）；表单用它做下拉
+	page["StockSources"] = model.GroupStockOptions
 	page["ProductsJSON"] = template.JS(jsonEncode(items))
 
 	// 已有明细要转成"显示单位"再给前端：

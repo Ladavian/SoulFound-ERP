@@ -55,20 +55,15 @@
           <input class="input" id="ship_date" name="ship_date" type="date" value="{{$o.ShipDate}}">
         </div>
         <div class="field">
-          <label class="field__label" for="stock_source">库存来源</label>
+          <label class="field__label" for="stock_source">发货来源</label>
           <select class="select" id="stock_source" name="stock_source">
             {{range .StockSources}}<option value="{{.Value}}"{{if eq .Value (default "transit" $o.StockSource)}} selected{{end}}>{{.Label}}</option>{{end}}
           </select>
           <div class="field__hint">
-            大仓发货：只做记录，不扣本系统库存。<br>
-            本系统仓库：团单状态变成「已出货」时扣减库存，退回状态会自动回滚。
+            大仓：货从大仓发，只做记录，不动本系统库存。<br>
+            本系统仓库：货从你管理的仓库发，团单状态变成「已出货」时扣减库存，退回状态会自动回滚。
           </div>
         </div>
-        <div class="field">
-          <label class="field__label" for="warehouse">发货仓（说明用）</label>
-          <input class="input" id="warehouse" name="warehouse" type="text" value="{{$o.Warehouse}}"
-                 placeholder="例如：大仓 / 本店仓">
-          <div class="field__hint">只是备注，说明货从哪个仓发；是否扣库存看上面的「库存来源」。</div>
         </div>
       </div>
     </div>
