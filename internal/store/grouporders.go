@@ -30,13 +30,14 @@ func scanGroupOrder(row interface{ Scan(...any) error }) (*model.GroupOrder, err
 
 // GroupOrderFilter 团单列表筛选条件。
 type GroupOrderFilter struct {
-	Keyword string
-	Status  string
-	From    string
-	To      string
-	Sort    string
-	Limit   int
-	Offset  int
+	Keyword     string
+	Status      string
+	From        string
+	To          string
+	StockSource string // 按库存来源筛（system=本系统仓库）
+	Sort        string
+	Limit       int
+	Offset      int
 }
 
 func (f GroupOrderFilter) where() (string, []any) {
@@ -59,6 +60,10 @@ func (f GroupOrderFilter) where() (string, []any) {
 	if f.From != "" {
 		conds = append(conds, "g.order_date >= ?")
 		args = append(args, f.From)
+	}
+	if f.StockSource != "" {
+		conds = append(conds, "g.stock_source = ?")
+		args = append(args, f.StockSource)
 	}
 	if f.To != "" {
 		conds = append(conds, "g.order_date <= ?")

@@ -330,3 +330,28 @@ func (s *Service) GroupOrderSummaryBetween(ctx context.Context, from, to string)
 	}
 	return out, nil
 }
+
+// groupOrderSystemSummaryBetween 只统计"本系统仓库"来源的团单汇总。
+//
+// 大仓发货的团单不动本系统库存，不计入首页的销售与利润。
+func (s *Service) groupOrderSystemSummaryBetween(ctx context.Context, from, to string) (model.GroupOrderSummary, error) {
+	out := model.GroupOrderSummary{ByStatus: map[string]int{}}
+	orders, err := s.Store.ListGroupOrders(ctx, store.GroupOrderFilter{
+		From: from, To: to, StockSource: model.GroupStockSystem, Sort: "oldest",
+	})
+	if err != nil {
+		return out, err
+	}
+	for _, o := range orders {
+		out.ByStatus[o.Status]++
+		if o.Status == model.GroupCancelled {
+			continue
+		}
+		out.Count++
+		out.Qty += o.TotalQty()
+		out.Amount += o.Total()
+		out.Cost += o.TotalCost()
+		out.Profit += o.Profit()
+	}
+	return out, nil
+}

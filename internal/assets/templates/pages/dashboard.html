@@ -15,16 +15,21 @@
   {{end}}
   <div class="stat">
     <div class="stat__label">{{template "icon" "trending"}}本月销售额</div>
-    <div class="stat__value">{{money .Stats.MonthRevenue}}</div>
+    <div class="stat__value">{{money (.Stats.TotalRevenue true)}}</div>
+    <div class="stat__meta">
+      市集 {{money .Stats.MonthRevenue}} · 团单 {{money .Stats.MonthGroupAmount}} · 直销 {{money .Stats.MonthDirectAmount}}
+    </div>
     <div class="stat__meta">售出 {{.Stats.MonthSoldQty}} 瓶 · {{.Stats.MonthMarkets}} 场市集</div>
   </div>
   {{if .ShowCost}}
   <div class="stat {{if .Stats.MonthProfit.IsNeg}}stat--danger{{else}}stat--ice{{end}}">
-    <div class="stat__label">{{template "icon" "chart"}}本月净利润<span class="stat__tag">市集</span></div>
-    <div class="stat__value {{if .Stats.MonthProfit.IsNeg}}neg{{end}}">{{money .Stats.MonthProfit}}</div>
-    <div class="stat__meta">仅市集口径，不含团单与直销</div>
+    <div class="stat__label">{{template "icon" "chart"}}本月净利润</div>
+    <div class="stat__value {{if .Stats.TotalProfitMonthly.IsNeg}}neg{{end}}">{{money .Stats.TotalProfitMonthly}}</div>
     <div class="stat__meta">
-      {{if .Stats.MonthRevenue.IsZero}}本月还没有市集销售{{else}}净利率 {{pct (ratio .Stats.MonthProfit .Stats.MonthRevenue)}}{{end}}
+      市集 {{money .Stats.MonthProfit}} · 团单 {{money .Stats.MonthGroupProfit}} · 直销 {{money .Stats.MonthDirectProfit}}
+    </div>
+    <div class="stat__meta">
+      {{if (.Stats.TotalRevenue true).IsZero}}本月还没有销售{{else}}净利率 {{pct (ratio .Stats.TotalProfitMonthly (.Stats.TotalRevenue true))}}{{end}}
     </div>
   </div>
   {{else}}

@@ -86,11 +86,14 @@ func (s *Service) Dashboard(ctx context.Context, months int) (*DashboardData, er
 	out.Stats.YearMarkets = len(yearMarkets)
 
 	// 团单与直销也要算进来，否则"总利润"只反映市集
-	if g, err := s.GroupOrderSummaryBetween(ctx, monthFrom, todayStr); err == nil {
+	// 团单只统计"动用本系统库存"的那些（stock_source=system）。
+	// 大仓发货的团单货不经过我们的仓库，不进销售与利润口径。
+	// 用户要求：跟本系统库存相关的，都要算销售和利润。
+	if g, err := s.groupOrderSystemSummaryBetween(ctx, monthFrom, todayStr); err == nil {
 		out.Stats.MonthGroupAmount = g.Amount
 		out.Stats.MonthGroupProfit = g.Profit
 	}
-	if g, err := s.GroupOrderSummaryBetween(ctx, yearFrom, todayStr); err == nil {
+	if g, err := s.groupOrderSystemSummaryBetween(ctx, yearFrom, todayStr); err == nil {
 		out.Stats.YearGroupAmount = g.Amount
 		out.Stats.YearGroupProfit = g.Profit
 	}
