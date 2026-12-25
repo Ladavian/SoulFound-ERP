@@ -198,8 +198,11 @@
               {{end}}
               <td class="right" data-label="">
                 {{if and $.CanManage (not $m.IsSettled)}}
-                <form method="post" action="/markets/{{$m.ID}}/items/{{$it.ID}}/delete"
-                      onsubmit="return confirm('确定删除「{{$it.ProductName}}」这一行？')">
+                {{/* 必须走 HTMX 局部刷新：接口返回的是 market_panel 片段，
+                    普通表单提交会把片段当整页显示（没有样式 → 图标巨大、页面乱） */}}
+                <form hx-post="/markets/{{$m.ID}}/items/{{$it.ID}}/delete"
+                      hx-target="#market-panel" hx-swap="outerHTML"
+                      hx-confirm="确定删除「{{$it.ProductName}}」这一行？">
                   <button class="btn btn--ghost btn--icon" type="submit" title="删除该行">{{template "icon" "trash"}}</button>
                 </form>
                 {{end}}

@@ -351,8 +351,19 @@ func (s *Server) handleMarketItemUpdate(w http.ResponseWriter, r *http.Request) 
 func (s *Server) handleMarketItemDelete(w http.ResponseWriter, r *http.Request) {
 	id := pathID(r, "id")
 	itemID := pathID(r, "itemID")
+	target := "/markets/" + strconv.FormatInt(id, 10)
 	if err := s.svc.DeleteMarketItemRow(r.Context(), id, itemID, userFrom(r)); err != nil {
-		s.failPartial(w, r, "markets/detail", "market_panel", nil, err)
+		if isHTMX(r) {
+			s.failPartial(w, r, "markets/detail", "market_panel", nil, err)
+		} else {
+			s.fail(w, r, target, err)
+		}
+		return
+	}
+	if !isHTMX(r) {
+		// 普通表单提交（没有 JS）：整页跳回详情，不能把 market_panel
+		// 片段当整页回给浏览器（那会没有 CSS，图标被放大成一片乱码）。
+		s.ok(w, r, target, "已删除该产品行")
 		return
 	}
 	s.renderMarketPanel(w, r, id)

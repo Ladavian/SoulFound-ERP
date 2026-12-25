@@ -4234,3 +4234,69 @@ func TestPOSPaymentCashParam(t *testing.T) {
 		t.Errorf("不传 payment 应默认 online，实际 %q", recs[0].Payment)
 	}
 }
+
+// TestMarketItemDeleteNoFragmentPage 「删除产品」不能把片段当整页回给浏览器。
+//
+// 用户手机点市集详情的「删除产品」→ 整个页面变成巨大图标、
+// 一片乱码（没有 CSS）。原因：那个删除按钮是普通表单提交，
+// 而接口返回的是 market_panel 片段（只有表格那一段，没有页面框架）。
+// 现在：模板用 htmx 局部刷新；非 HTMX 的普通提交则 303 跳回详情页。
+func TestMarketItemDeleteNoFragmentPage(t *testing.T) {
+	h, svc, cfg := testApp(t)
+	ctx := context.Background()
+	cookie := doLogin(t, h, cfg, "admin", "admin123")
+
+	pid, err := svc.Store.CreateProduct(ctx, &model.Product{
+		SKU: "DEL-ITEM-1", Name: "删除测试品", Unit: "瓶",
+		SalePrice: model.MustMoney("100"), IsActive: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	post(t, h, "/markets/new", url.Values{
+		"name": {"删除产品测试市集"}, "start_date": {"2026-12-26"}, "end_date": {"2026-12-26"},
+	}, cookie)
+	markets, _ := svc.Store.ListMarkets(ctx, store.MarketFilter{Keyword: "删除产品测试"})
+	mid := markets[0].ID
+	mkt := strconv.FormatInt(mid, 10)
+
+	postHTMX(t, h, "/markets/"+mkt+"/items",
+		url.Values{"product_id": {strconv.FormatInt(pid, 10)}}, cookie)
+	m, _ := svc.Store.MarketByID(ctx, mid)
+	if len(m.Items) != 1 {
+		t.Fatalf("应有 1 个产品行，实际 %d", len(m.Items))
+	}
+	itemID := strconv.FormatInt(m.Items[0].ID, 10)
+
+	// 详情页的删除表单必须是 htmx（hx-post），不是普通 method=post
+	_, detail := get(t, h, "/markets/"+mkt, cookie)
+	if strings.Contains(detail, `method="post" action="/markets/`+mkt+`/items/`) {
+		t.Error("删除行仍在用普通表单提交（接口返回片段，会被当整页 → 页面乱掉）")
+	}
+	if !strings.Contains(detail, `hx-post="/markets/`+mkt+`/items/`+itemID+`/delete"`) {
+		t.Error("删除行的 hx-post 没渲染出来")
+	}
+
+	// 普通表单提交（没 JS）→ 应该 303 跳回详情页，而不是 200 回一个片段
+	code, _ := post(t, h, "/markets/"+mkt+"/items/"+itemID+"/delete", url.Values{}, cookie)
+	if code != http.StatusSeeOther {
+		t.Errorf("非 HTMX 的删除应 303 跳回详情，实际 %d（回片段会把页面弄乱）", code)
+	}
+	m, _ = svc.Store.MarketByID(ctx, mid)
+	if len(m.Items) != 0 {
+		t.Errorf("删除后应 0 个产品行，实际 %d", len(m.Items))
+	}
+
+	// HTMX 删除仍回 market_panel 片段
+	postHTMX(t, h, "/markets/"+mkt+"/items",
+		url.Values{"product_id": {strconv.FormatInt(pid, 10)}}, cookie)
+	m, _ = svc.Store.MarketByID(ctx, mid)
+	itemID = strconv.FormatInt(m.Items[0].ID, 10)
+	code, body := postHTMX(t, h, "/markets/"+mkt+"/items/"+itemID+"/delete", url.Values{}, cookie)
+	if code != http.StatusOK {
+		t.Errorf("HTMX 删除应 200 片段，实际 %d", code)
+	}
+	if !strings.Contains(body, `id="market-panel"`) {
+		t.Error("HTMX 删除应返回 market_panel 片段")
+	}
+}
