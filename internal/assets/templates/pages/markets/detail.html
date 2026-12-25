@@ -316,13 +316,13 @@
                 <td class="num" data-label="金额">
                   {{if and $.CanManage (not $m.IsSettled)}}
                   <input class="input input--sm entry-input" type="text" inputmode="decimal" name="amount"
-                         value="{{moneyInput2 $e.Amount}}" :disabled="calc === 'percent'">
+                         value="{{moneyInput2 $e.Amount}}" :readonly="calc === 'percent'">
                   {{else}}{{if $e.IsPercent}}<span class="muted">—</span>{{else}}{{money $e.Amount}}{{end}}{{end}}
                 </td>
                 <td class="num" data-label="比例">
                   {{if and $.CanManage (not $m.IsSettled)}}
                   <input class="input input--sm entry-input" type="text" inputmode="decimal" name="rate"
-                         value="{{$e.RatePercentInput}}" placeholder="3" :disabled="calc !== 'percent'">
+                         value="{{$e.RatePercentInput}}" placeholder="3" :readonly="calc !== 'percent'">
                   {{else}}{{$e.RatePercentText}}{{end}}
                 </td>
                 <td class="num strong" data-label="本场实际">{{money ($m.ExpenseActual $e)}}</td>
@@ -349,11 +349,11 @@
                   </td>
                   <td class="num" data-label="金额">
                     <input class="input input--sm entry-input" type="text" inputmode="decimal" name="amount" value=""
-                           :disabled="calc === 'percent'">
+                           :readonly="calc === 'percent'">
                   </td>
                   <td class="num" data-label="比例">
                     <input class="input input--sm entry-input" type="text" inputmode="decimal" name="rate" value=""
-                           placeholder="3" :disabled="calc !== 'percent'">
+                           placeholder="3" :readonly="calc !== 'percent'">
                   </td>
                   <td class="muted center" data-label="本场实际">保存后计算</td>
                   <td data-label="备注"><input class="input input--sm" type="text" name="note" value=""></td>

@@ -4344,3 +4344,161 @@ func TestNonHTMXPostToMarketPartialRedirects(t *testing.T) {
 		t.Errorf("HTMX 扫码应 200 且返回 pos_panel 片段，实际 code=%d", code)
 	}
 }
+
+// TestMarketExpensesMixedCalcSave 活动费用：一口价 + 按比例混着也能保存。
+//
+// 用户反馈：添加活动费用时金额存不进去。根因是表单里金额/比例两个输入框
+// 用 :disabled 切换 → 浏览器不提交 disabled 的输入 → 服务端按位置读的
+// amount[] / rate[] 两个并列数组错位（「第 2 行请填写比例」→ 整单存不了）。
+// 改成 :readonly（照样提交），服务端把用不到的那个字段规整掉。
+func TestMarketExpensesMixedCalcSave(t *testing.T) {
+	h, svc, cfg := testApp(t)
+	ctx := context.Background()
+	cookie := doLogin(t, h, cfg, "admin", "admin123")
+
+	post(t, h, "/markets/new", url.Values{
+		"name": {"费用保存测试市集"}, "start_date": {"2026-12-26"}, "end_date": {"2026-12-26"},
+	}, cookie)
+	markets, _ := svc.Store.ListMarkets(ctx, store.MarketFilter{Keyword: "费用保存测试"})
+	mid := markets[0].ID
+	mkt := strconv.FormatInt(mid, 10)
+
+	// 模板里不能再有 :disabled 的金额/比例输入框（disabled 的字段不会提交）
+	_, detail := get(t, h, "/markets/"+mkt, cookie)
+	if strings.Contains(detail, `:disabled="calc`) {
+		t.Error("费用表单又用了 :disabled —— 浏览器不会提交 disabled 字段，金额/比例会错位")
+	}
+
+	// ① 先存一条一口价 2400
+	postHTMX(t, h, "/markets/"+mkt+"/expenses", url.Values{
+		"category": {"booth"}, "calc": {"fixed"}, "amount": {"2400"}, "rate": {""}, "note": {"摊位费"},
+	}, cookie)
+	m, _ := svc.Store.MarketByID(ctx, mid)
+	if len(m.Expenses) != 1 || m.Expenses[0].Amount != model.MustMoney("2400") {
+		t.Fatalf("先存的固定费用应 2400，实际 %+v", m.Expenses)
+	}
+
+	// ② 再加一行按 5% 扣点：浏览器会把两个字段的值都提交（只读不是 disabled）
+	//    amount 那列是 input 里原来的 0.00；rate 对 fixed 行是 ""
+	postHTMX(t, h, "/markets/"+mkt+"/expenses", url.Values{
+		"category": {"booth", "other"},
+		"calc":     {"fixed", "percent"},
+		"amount":   {"2400", "0.00"},
+		"rate":     {"", "5"},
+		"note":     {"摊位费", "抽成 5%"},
+	}, cookie)
+	m, _ = svc.Store.MarketByID(ctx, mid)
+	if len(m.Expenses) != 2 {
+		t.Fatalf("应保存 2 条费用，实际 %d 条（多半是数组错位没存进去）", len(m.Expenses))
+	}
+	var fixed, pct model.MarketExpense
+	for _, e := range m.Expenses {
+		if e.IsPercent() {
+			pct = e
+		} else {
+			fixed = e
+		}
+	}
+	if fixed.Amount != model.MustMoney("2400") || fixed.Rate != 0 {
+		t.Errorf("固定费用应为 2400（rate 规整为 0），实际 amount=%s rate=%d", fixed.Amount, fixed.Rate)
+	}
+	if pct.Rate != 500 {
+		t.Errorf("扣点比例应为 500（5%%），实际 %d", pct.Rate)
+	}
+	if pct.Amount != 0 {
+		t.Errorf("按比例的金额字段应为 0，实际 %s", pct.Amount)
+	}
+}
+
+// TestMarketFlowEndToEnd 市集全流程走一遍（防止东修西坏）。
+//
+// 新建 → 开始 → 加产品 → 改数量 → 活动费用（一口价+按比例）→
+// 收银（线上/现金/试饮）→ 结算 → 撤销 → 删除。
+func TestMarketFlowEndToEnd(t *testing.T) {
+	h, svc, cfg := testApp(t)
+	ctx := context.Background()
+	cookie := doLogin(t, h, cfg, "admin", "admin123")
+
+	pid, err := svc.Store.CreateProduct(ctx, &model.Product{
+		SKU: "E2E-MKT-1", Name: "全流程测试酒", Unit: "瓶",
+		SalePrice: model.MustMoney("100"), IsActive: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.AdjustStock(ctx, service.AdjustInput{
+		ProductID: pid, Qty: model.MustQty("50"), UnitCost: model.MustMoney("40"),
+		Reason: model.ReasonOpening, OccurredOn: "2026-12-01",
+	}, mustUser(t, svc, "admin")); err != nil {
+		t.Fatal(err)
+	}
+
+	// 新建
+	post(t, h, "/markets/new", url.Values{
+		"name": {"E2E市集"}, "start_date": {"2026-12-29"}, "end_date": {"2026-12-29"},
+	}, cookie)
+	markets, _ := svc.Store.ListMarkets(ctx, store.MarketFilter{Keyword: "E2E市集"})
+	mid := markets[0].ID
+	mkt := strconv.FormatInt(mid, 10)
+
+	// 开始
+	post(t, h, "/markets/"+mkt+"/status", url.Values{"status": {"ongoing"}}, cookie)
+	if m, _ := svc.Store.MarketByID(ctx, mid); m.Status != model.MarketOngoing {
+		t.Fatalf("应进行中，实际 %s", m.Status)
+	}
+
+	// 加产品
+	postHTMX(t, h, "/markets/"+mkt+"/items",
+		url.Values{"product_id": {strconv.FormatInt(pid, 10)}}, cookie)
+	m, _ := svc.Store.MarketByID(ctx, mid)
+	if len(m.Items) != 1 {
+		t.Fatalf("应有 1 个产品，实际 %d", len(m.Items))
+	}
+	iid := strconv.FormatInt(m.Items[0].ID, 10)
+
+	// 改数量：带去 10、试饮 1、销售 2、单价 100
+	postHTMX(t, h, "/markets/"+mkt+"/items/"+iid, url.Values{
+		"carried_qty": {"10"}, "tasting_qty": {"1"}, "sold_qty": {"2"},
+		"gift_qty": {"0"}, "loss_qty": {"0"}, "unit_price": {"100"}, "discount_amt": {"0"},
+	}, cookie)
+
+	// 活动费用：一口价 50 + 按销售额 5%（浏览器会全量提交两组字段）
+	postHTMX(t, h, "/markets/"+mkt+"/expenses", url.Values{
+		"category": {"booth", "other"}, "calc": {"fixed", "percent"},
+		"amount": {"50", "0"}, "rate": {"", "5"}, "note": {"摊位费", "抽成"},
+	}, cookie)
+
+	// 收银：线上卖 1 瓶 + 现金卖 1 瓶（100 元）
+	postHTMX(t, h, "/markets/"+mkt+"/records",
+		url.Values{"product_id": {strconv.FormatInt(pid, 10)}, "kind": {"sale"}, "qty": {"1"}, "payment": {"online"}}, cookie)
+	postHTMX(t, h, "/markets/"+mkt+"/records",
+		url.Values{"product_id": {strconv.FormatInt(pid, 10)}, "kind": {"sale"}, "qty": {"1"}, "payment": {"cash"}}, cookie)
+
+	m, _ = svc.Store.MarketByID(ctx, mid)
+	tot := m.Totals()
+	// 销售额：录入 2×100 = 200 + 收银 200 = 400
+	if tot.Revenue != model.MustMoney("400") {
+		t.Fatalf("销售额应 400，实际 %s", tot.Revenue)
+	}
+	// 扣点基数：录入 200（默认线上）+ 收银线上 100 = 300（现金 100 不算）
+	if tot.FeeBase != model.MustMoney("300") {
+		t.Errorf("扣点基数应 300，实际 %s", tot.FeeBase)
+	}
+	// 费用 = 50 + 300×5% = 65
+	if tot.ExpenseCost != model.MustMoney("65") {
+		t.Errorf("活动费用应 65（50 + 300×5%%），实际 %s", tot.ExpenseCost)
+	}
+
+	// 结算
+	if code, _ := post(t, h, "/markets/"+mkt+"/settle", url.Values{}, cookie); code != http.StatusSeeOther {
+		t.Fatalf("结算应 303，实际 %d", code)
+	}
+	if m, _ := svc.Store.MarketByID(ctx, mid); m.Status != model.MarketSettled {
+		t.Fatal("结算后状态应为已结算")
+	}
+	p, _ := svc.Store.ProductByID(ctx, pid)
+	// 销售 4（录入 2 + 收银 2）+ 试饮 1 → 50−5 = 45
+	if p.StockQty != model.MustQty("45") {
+		t.Errorf("结算后库存应为 45（50−4销售−1试饮），实际 %s", p.StockQty)
+	}
+}

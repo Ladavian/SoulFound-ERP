@@ -387,28 +387,34 @@ func (s *Server) handleMarketExpenses(w http.ResponseWriter, r *http.Request) {
 	rates := f.List("rate")
 	notes := f.List("note")
 
+	// 说明：表单里的「金额」和「比例」输入框是按计算方式只读（不是 disabled）。
+	// 以前用 :disabled：浏览器不会提交被禁用的输入 → amount[] / rate[] 两个
+	// 并列数组有的行少一个 → 按位置对不上（比如「第 2 行请填写比例」→ 存不进去）。
+	// 现在两个字段都会提交，由这里把用不到的那个规整掉。
 	expenses := make([]model.MarketExpense, 0, len(categories))
 	for i := range categories {
+		calc := at(calcs, i)
+		if calc != model.ExpenseCalcPercent {
+			calc = model.ExpenseCalcFixed
+		}
 		amount, err := model.ParseMoney(at(amounts, i))
 		if err != nil {
 			f.AddError("第 %d 行费用金额格式不正确", i+1)
 			continue
-		}
-		calc := at(calcs, i)
-		if calc != model.ExpenseCalcPercent {
-			calc = model.ExpenseCalcFixed
 		}
 		rate := parseRatePercent(at(rates, i))
 		if rate < 0 || rate > 10000 {
 			f.AddError("第 %d 行扣点比例应在 0-100 之间", i+1)
 			continue
 		}
-		if calc == model.ExpenseCalcPercent && rate == 0 {
-			f.AddError("第 %d 行选择了按销售额扣点，请填写比例", i+1)
-			continue
-		}
-		if calc == model.ExpenseCalcFixed {
-			amount, _ = model.ParseMoney(at(amounts, i))
+		if calc == model.ExpenseCalcPercent {
+			if rate == 0 {
+				f.AddError("第 %d 行选择了按销售额扣点，请填写比例", i+1)
+				continue
+			}
+			amount = 0 // 按比例扣点时不用「金额」字段
+		} else {
+			rate = 0 // 一口价不用「比例」字段
 		}
 		expenses = append(expenses, model.MarketExpense{
 			Category: at(categories, i),

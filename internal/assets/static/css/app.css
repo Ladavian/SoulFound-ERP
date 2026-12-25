@@ -1079,6 +1079,14 @@ canvas { max-width: 100%; }
 .scan-bar__hint { font-size: 12px; color: var(--text-3); margin-top: 6px; overflow-wrap: anywhere; }
 .scan-bar__warn { color: var(--warn); font-weight: 600; }
 
+/* 只读的录入框（按计算方式切换的「金额 / 比例」等）：
+   用 :readonly 而不是 :disabled —— disabled 的字段浏览器不会提交，值会丢。 */
+.entry-table .entry-input[readonly] {
+  background: var(--surface-2);
+  color: var(--text-3);
+  cursor: not-allowed;
+}
+
 /* 扫码出库前先选类型：销售 / 试饮 / 赠送 / 损耗。
    以前扫码只能记销售，其他类型没法选。 */
 .scan-kinds {
