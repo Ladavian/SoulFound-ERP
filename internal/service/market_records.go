@@ -19,8 +19,17 @@ type MarketRecordInput struct {
 	UnitPrice model.Money
 	Discount  model.Money
 	Channel   string // manual / scan
+	Payment   string // online 线上（扣点）/ cash 现金（不扣点）；空按线上
 	Barcode   string
 	Note      string
+}
+
+// normalizePayment 空值按线上算（兼容老调用，默认有扣点）。
+func normalizePayment(v string) string {
+	if v == model.PaymentCash {
+		return model.PaymentCash
+	}
+	return model.PaymentOnline
 }
 
 // Validate 校验类型与数量。
@@ -130,6 +139,7 @@ func (s *Service) AddMarketRecord(ctx context.Context, marketID int64, in Market
 			UnitPrice:  price,
 			Discount:   in.Discount,
 			Channel:    channel,
+			Payment:    normalizePayment(in.Payment),
 			Barcode:    strings.TrimSpace(in.Barcode),
 			Note:       strings.TrimSpace(in.Note),
 			OccurredAt: store.Now(),
@@ -169,6 +179,9 @@ func (s *Service) UpdateMarketRecordRow(ctx context.Context, marketID, recordID 
 	rec.UnitPrice = up.UnitPrice
 	rec.Discount = up.Discount
 	rec.Note = strings.TrimSpace(up.Note)
+	if up.Payment != "" {
+		rec.Payment = normalizePayment(up.Payment)
+	}
 
 	err = s.Store.Tx(ctx, func(tx *sql.Tx) error {
 		st, err := s.Store.MarketStatusTx(ctx, tx, marketID)

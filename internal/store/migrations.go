@@ -480,6 +480,14 @@ const migrationV20 = `
 ALTER TABLE group_orders ADD COLUMN stock_source TEXT NOT NULL DEFAULT 'transit';
 `
 
+// migrationV21 市集销售的收款方式。
+//
+// 线上收款的销售额会被平台按扣点比例收费；现金收款不扣点。
+// 每笔销售记录记下收款方式，「按销售额扣点」的费用只算线上部分。
+const migrationV21 = `
+ALTER TABLE market_records ADD COLUMN payment TEXT NOT NULL DEFAULT 'online';
+`
+
 // migrations 按顺序执行的迁移脚本。新增结构或数据变更时在末尾追加一段 SQL，
 // 已执行过的版本不会重复执行（版本号记录在 schema_meta 表）。
 var migrations = []string{
@@ -503,4 +511,5 @@ var migrations = []string{
 	migrationV18,
 	migrationV19,
 	migrationV20,
+	migrationV21,
 }

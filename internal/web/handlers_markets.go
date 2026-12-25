@@ -221,6 +221,12 @@ func (s *Server) marketPanelData(r *http.Request, marketID int64) (map[string]an
 		"CanSettle":         canEdit(r, PermMarketSettle),
 		"RowError":          "",
 		"RowErrorID":        int64(0),
+		// 现场状态「开始 / 改回计划中」两个按钮的 hidden 值。
+		// 之前只有表单页 handleMarketForm 传了这两个键，
+		// 详情页（以及 HTMX 重渲染 market_panel）没有 → value="" →
+		// 提交空 status → SetMarketStatus 报「不支持的状态」，点了没反应。
+		"PlannedStatus": model.MarketPlanned,
+		"OngoingStatus": model.MarketOngoing,
 	}, nil
 }
 

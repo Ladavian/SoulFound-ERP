@@ -106,6 +106,18 @@
       </label>
       {{end}}
     </div>
+    <div class="scan-kinds" id="pay-methods" role="radiogroup" aria-label="收款方式">
+      <span class="scan-kinds__label">收款方式</span>
+      {{range .PaymentOptions}}
+      <label class="scan-kind scan-kind--pay">
+        <input type="radio" name="payment" value="{{.Value}}"{{if eq .Value $.Payment}} checked{{end}}>
+        <span>{{.Label}}</span>
+      </label>
+      {{end}}
+    </div>
+    <div class="tiny muted" style="margin-bottom:8px">
+      线上收款（平台扣点）；现金收款不扣点，「按销售额扣点」的费用只算线上那部分销售额。
+    </div>
   </form>
   <button class="btn btn--primary btn--lg scan-bar__btn" type="button"
           data-scan-submit="#scan-form" data-scan-label="扫码出库">
@@ -138,8 +150,14 @@
       <label class="field__label" for="manual-qty">数量</label>
       <input class="input" id="manual-qty" name="qty" type="text" inputmode="decimal" value="1" autocomplete="off">
     </div>
-    <div class="field manual-out__wide">
-      <label class="field__label" for="manual-price">单价（可不填，默认按产品售价）</label>
+    <div class="field">
+      <label class="field__label" for="manual-payment">收款方式</label>
+      <select class="select" id="manual-payment" name="payment">
+        {{range .PaymentOptions}}<option value="{{.Value}}">{{.Label}}</option>{{end}}
+      </select>
+    </div>
+    <div class="field">
+      <label class="field__label" for="manual-price">单价（可空）</label>
       <input class="input" id="manual-price" name="unit_price" type="text" inputmode="decimal" value=""
              placeholder="默认按售价" autocomplete="off">
     </div>
@@ -157,6 +175,7 @@
     <form hx-post="/markets/{{$m.ID}}/scan/bind" hx-target="#pos-panel" hx-swap="outerHTML">
       <input type="hidden" name="code" value="{{.UnknownCode}}">
       <input type="hidden" name="kind" value="{{.ScanKind}}">
+      <input type="hidden" name="payment" value="{{.Payment}}">
       <div class="field__label" style="margin-bottom:6px">这是哪个产品？点一下图片即可绑定并出库</div>
       <div class="pick-grid">
         {{range .BindProducts}}
@@ -211,7 +230,7 @@
       <button class="pos-btn pos-btn--sale" type="button"
               {{if or $settled (not $canManage)}}disabled{{else}}
               hx-post="/markets/{{$m.ID}}/records"
-              hx-vals='{"product_id":"{{.Product.ID}}","kind":"sale","qty":"1"}'
+              hx-vals='js:{"product_id":{{.Product.ID}},"kind":"sale","qty":1,"payment":(document.querySelector("#pay-methods input:checked")||{}).value||"online"}'
               hx-target="#pos-panel" hx-swap="outerHTML"{{end}}>
         {{template "icon" "cart"}}<span>销售 +1</span>
       </button>
@@ -283,6 +302,7 @@
             <td class="row-cell--main">{{.ProductName}}</td>
             <td data-label="类型">
               {{if .IsSale}}<span class="badge badge--ok">{{.KindLabel}}</span>
+              {{if eq .Payment "cash"}}<span class="badge badge--warn">现金·不扣点</span>{{else}}<span class="badge badge--muted">线上·扣点</span>{{end}}
               {{else if eq .Kind "tasting"}}<span class="badge">{{.KindLabel}}</span>
               {{else if eq .Kind "gift"}}<span class="badge badge--info">{{.KindLabel}}</span>
               {{else}}<span class="badge badge--warn">{{.KindLabel}}</span>{{end}}

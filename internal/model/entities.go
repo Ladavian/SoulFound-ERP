@@ -746,9 +746,11 @@ func (m Market) Totals() MarketTotals {
 	return ComputeTotals(m.Items, m.Expenses, m.Records)
 }
 
-// ExpenseActual 某条费用在本场的实际金额（扣点类需要销售额）。
+// ExpenseActual 某条费用在本场的实际金额。
+//
+// 扣点类费用的基数是 FeeBase（线上收款销售额），不含现金收款。
 func (m Market) ExpenseActual(e MarketExpense) Money {
-	return e.Actual(m.Totals().Revenue)
+	return e.Actual(m.Totals().FeeBase)
 }
 
 // SaleCount 销售笔数（现场收银用）。
@@ -923,12 +925,16 @@ func (m Market) AvgOrderValue() Money { return DivByQty(m.Revenue, m.SoldQty()) 
 // MarketTotals 一场市集的损益汇总。
 type MarketTotals struct {
 	Revenue     Money // 销售额
+	FeeBase     Money // 扣点基数：线上收款的销售额（现金收款不扣点）
 	CogsSold    Money // 售出成本
 	TastingCost Money // 试饮成本
 	LossCost    Money // 赠送 + 损耗成本
 	ExpenseCost Money // 活动费用
 	NetProfit   Money // 净利润
 }
+
+// CashRevenue 现金收款的销售额（不参与扣点）。
+func (t MarketTotals) CashRevenue() Money { return t.Revenue - t.FeeBase }
 
 // GrossProfit 毛利 = 销售额 - 售出成本。
 func (t MarketTotals) GrossProfit() Money { return t.Revenue - t.CogsSold }
@@ -976,6 +982,29 @@ func RecordKindLabel(kind string) string {
 	return kind
 }
 
+// 市集销售的收款方式。
+//
+// 走线上账号收的钱，平台会按销售额扣点；现金收款不走线上账号，没有扣点。
+// 「按销售额扣点」的费用只能算在线上收款的那部分销售额上，否则利润会被算少。
+const (
+	PaymentOnline = "online" // 线上收款（有扣点）
+	PaymentCash   = "cash"   // 现金（不扣点）
+)
+
+// PaymentOptions 收款方式选项。
+var PaymentOptions = []Option{
+	{PaymentOnline, "线上（扣点）"},
+	{PaymentCash, "现金（不扣点）"},
+}
+
+// PaymentLabel 收款方式中文名。
+func PaymentLabel(v string) string {
+	if v == PaymentCash {
+		return "现金（不扣点）"
+	}
+	return "线上（扣点）"
+}
+
 // MarketRecord 市集现场的一笔记录：卖出一单、试饮一瓶、赠送或损耗一瓶。
 //
 // 这是市集业务的事实来源：销售额、成本都按它逐笔累计，
@@ -992,6 +1021,7 @@ type MarketRecord struct {
 	Discount      Money  // 该笔优惠
 	UnitCost      *Money // 结算时的成本快照；未结算为 nil
 	Channel       string // manual 手点 / scan 扫码 / migrated 历史迁移
+	Payment       string // online 线上（扣点）/ cash 现金（不扣点）；空按线上算
 	Barcode       string
 	Note          string
 	OccurredAt    string
@@ -1034,6 +1064,14 @@ func (r MarketRecord) Cost() Money { return MulQty(r.Qty, r.CostBasis()) }
 // FromScan 是否由扫码产生。
 func (r MarketRecord) FromScan() bool { return r.Channel == "scan" }
 
+// PaymentLabel 收款方式中文名。
+func (r MarketRecord) PaymentLabel() string { return PaymentLabel(r.Payment) }
+
+// ChargesFee 这笔销售是否参与平台扣点。
+//
+// 现金收款不走线上账号，不扣点；空值按线上算（兼容老记录）。
+func (r MarketRecord) ChargesFee() bool { return r.Payment != PaymentCash }
+
 // Clock 时间文本（HH:MM），列表展示用。
 func (r MarketRecord) Clock() string {
 	if len(r.OccurredAt) >= 16 {
@@ -1053,6 +1091,10 @@ func ComputeTotals(items []MarketItem, expenses []MarketExpense, records []Marke
 			switch r.Kind {
 			case RecordSale:
 				t.Revenue += r.Amount()
+				// 只有线上收款的销售才产生平台扣点；现金收款不进扣点基数。
+				if r.ChargesFee() {
+					t.FeeBase += r.Amount()
+				}
 				t.CogsSold += r.Cost()
 			case RecordTasting:
 				t.TastingCost += r.Cost()
@@ -1067,10 +1109,12 @@ func ComputeTotals(items []MarketItem, expenses []MarketExpense, records []Marke
 			t.TastingCost += it.TastingCost()
 			t.LossCost += it.LossCost()
 		}
+		// 没有逐笔记录的老数据：分不清现金，按全部销售额算扣点（与原来一致）
+		t.FeeBase = t.Revenue
 	}
-	// 费用可能按销售额扣点，必须在算出销售额之后再结算
+	// 费用可能按销售额扣点：基数只含线上收款的销售额，现金收款不扣点
 	for _, e := range expenses {
-		t.ExpenseCost += e.Actual(t.Revenue)
+		t.ExpenseCost += e.Actual(t.FeeBase)
 	}
 	t.NetProfit = t.Revenue - t.CogsSold - t.TastingCost - t.LossCost - t.ExpenseCost
 	return t

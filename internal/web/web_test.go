@@ -4144,3 +4144,93 @@ func TestPOSScanKindsAndManualOut(t *testing.T) {
 		}
 	}
 }
+
+// TestMarketDetailStatusSwitchValue 市集详情「开始」按钮要带上有效状态值。
+//
+// 用户反馈：现场状态那个「开始（切换为进行中）」按钮点了没反应，
+// 提示「不支持的状态」。原因是详情页（以及 HTMX 重渲染的 market_panel）
+// 的页面数据里没有 OngoingStatus / PlannedStatus 这两个键，
+// 模板里 hidden input 的 value 渲染成空 → 提交空 status → 接口报错。
+func TestMarketDetailStatusSwitchValue(t *testing.T) {
+	h, svc, cfg := testApp(t)
+	ctx := context.Background()
+	cookie := doLogin(t, h, cfg, "admin", "admin123")
+
+	post(t, h, "/markets/new", url.Values{
+		"name": {"状态按钮测试市集"}, "start_date": {"2026-12-26"}, "end_date": {"2026-12-27"},
+	}, cookie)
+	markets, _ := svc.Store.ListMarkets(ctx, store.MarketFilter{Keyword: "状态按钮测试"})
+	if len(markets) == 0 {
+		t.Fatal("市集没建出来")
+	}
+	mid := markets[0].ID
+	mkt := strconv.FormatInt(mid, 10)
+
+	// 详情页：计划中 → 按钮要提交 ongoing
+	_, detail := get(t, h, "/markets/"+mkt, cookie)
+	if !strings.Contains(detail, `name="status" value="ongoing"`) {
+		t.Fatalf("详情页的「开始」按钮没有带 ongoing 值（提交会变成空状态）")
+	}
+	if code, _ := post(t, h, "/markets/"+mkt+"/status", url.Values{"status": {"ongoing"}}, cookie); code != http.StatusSeeOther {
+		t.Fatalf("切换进行中应 303，实际 %d", code)
+	}
+	m, _ := svc.Store.MarketByID(ctx, mid)
+	if m.Status != model.MarketOngoing {
+		t.Fatalf("状态应变成进行中，实际 %s", m.Status)
+	}
+
+	// 进行中 → 同一块按钮要带 planned 值（点「改回计划中」不能又变空）
+	_, detail = get(t, h, "/markets/"+mkt, cookie)
+	if !strings.Contains(detail, `name="status" value="planned"`) {
+		t.Fatal("进行中时「改回计划中」按钮没有带 planned 值")
+	}
+}
+
+// TestPOSPaymentCashParam 收银台各入口的「收款方式」要传到记录里。
+//
+// 现金收款不扣点：扫码 / 手动出库 / 快捷按钮都要能记下 payment=cash；
+// 不传 payment 时默认线上（扣点），兼容旧调用。
+func TestPOSPaymentCashParam(t *testing.T) {
+	h, svc, cfg := testApp(t)
+	ctx := context.Background()
+	cookie := doLogin(t, h, cfg, "admin", "admin123")
+
+	pid, err := svc.Store.CreateProduct(ctx, &model.Product{
+		SKU: "PAY-CASH-1", Name: "现金收款测试酒", Unit: "瓶",
+		SalePrice: model.MustMoney("100"), IsActive: true, Barcode: "0690444455556",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	post(t, h, "/markets/new", url.Values{
+		"name": {"现金收款测试市集"}, "start_date": {"2026-12-26"}, "end_date": {"2026-12-26"},
+	}, cookie)
+	markets, _ := svc.Store.ListMarkets(ctx, store.MarketFilter{Keyword: "现金收款测试"})
+	mid := markets[0].ID
+	mkt := strconv.FormatInt(mid, 10)
+
+	// 扫码 + 现金
+	postHTMX(t, h, "/markets/"+mkt+"/scan",
+		url.Values{"code": {"0690444455556"}, "kind": {"sale"}, "payment": {"cash"}}, cookie)
+	recs, _ := svc.Store.MarketRecords(ctx, mid, 0)
+	if recs[0].Payment != model.PaymentCash {
+		t.Errorf("扫码选现金 → 记录 payment 应为 cash，实际 %q", recs[0].Payment)
+	}
+
+	// 手动出库 + 现金
+	postHTMX(t, h, "/markets/"+mkt+"/records",
+		url.Values{"product_id": {strconv.FormatInt(pid, 10)}, "kind": {"sale"},
+			"qty": {"1"}, "payment": {"cash"}}, cookie)
+	recs, _ = svc.Store.MarketRecords(ctx, mid, 0)
+	if recs[0].Payment != model.PaymentCash {
+		t.Errorf("手动出库选现金 → 记录 payment 应为 cash，实际 %q", recs[0].Payment)
+	}
+
+	// 不传 payment（旧调用）→ 默认线上
+	postHTMX(t, h, "/markets/"+mkt+"/records",
+		url.Values{"product_id": {strconv.FormatInt(pid, 10)}, "kind": {"sale"}, "qty": {"1"}}, cookie)
+	recs, _ = svc.Store.MarketRecords(ctx, mid, 0)
+	if recs[0].Payment != model.PaymentOnline {
+		t.Errorf("不传 payment 应默认 online，实际 %q", recs[0].Payment)
+	}
+}

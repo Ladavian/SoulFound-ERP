@@ -11,7 +11,7 @@ import (
 
 // recordCols 逐笔记录查询列（带产品与操作人信息）。
 const recordCols = `mr.id, mr.market_id, mr.product_id, p.name, p.sku, mr.kind, mr.qty,
-	mr.unit_price, mr.discount, mr.unit_cost, mr.channel, mr.barcode, mr.note,
+	mr.unit_price, mr.discount, mr.unit_cost, mr.channel, mr.payment, mr.barcode, mr.note,
 	mr.occurred_at, mr.created_by, COALESCE(NULLIF(u.full_name, ''), u.username, ''),
 	mr.created_at, p.avg_cost`
 
@@ -22,7 +22,7 @@ const recordFrom = ` FROM market_records mr
 func scanRecord(row interface{ Scan(...any) error }) (*model.MarketRecord, error) {
 	var r model.MarketRecord
 	err := row.Scan(&r.ID, &r.MarketID, &r.ProductID, &r.ProductName, &r.ProductSKU,
-		&r.Kind, &r.Qty, &r.UnitPrice, &r.Discount, &r.UnitCost, &r.Channel, &r.Barcode,
+		&r.Kind, &r.Qty, &r.UnitPrice, &r.Discount, &r.UnitCost, &r.Channel, &r.Payment, &r.Barcode,
 		&r.Note, &r.OccurredAt, &r.CreatedBy, &r.CreatedByName, &r.CreatedAt, &r.AvgCost)
 	if err != nil {
 		return nil, err
@@ -120,10 +120,10 @@ func (s *Store) MarketRecordByID(ctx context.Context, id int64) (*model.MarketRe
 func (s *Store) InsertMarketRecord(ctx context.Context, tx DBTX, r *model.MarketRecord) (int64, error) {
 	res, err := tx.ExecContext(ctx,
 		`INSERT INTO market_records(market_id, product_id, kind, qty, unit_price, discount,
-		        unit_cost, channel, barcode, note, occurred_at, created_by, created_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		        unit_cost, channel, payment, barcode, note, occurred_at, created_by, created_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		r.MarketID, r.ProductID, r.Kind, int64(r.Qty), int64(r.UnitPrice), int64(r.Discount),
-		r.UnitCost, r.Channel, r.Barcode, r.Note, r.OccurredAt, r.CreatedBy, Now())
+		r.UnitCost, r.Channel, r.Payment, r.Barcode, r.Note, r.OccurredAt, r.CreatedBy, Now())
 	if err != nil {
 		return 0, err
 	}
@@ -133,9 +133,9 @@ func (s *Store) InsertMarketRecord(ctx context.Context, tx DBTX, r *model.Market
 // UpdateMarketRecord 修改一笔记录的数量与成交价。
 func (s *Store) UpdateMarketRecord(ctx context.Context, tx DBTX, r *model.MarketRecord) error {
 	_, err := tx.ExecContext(ctx,
-		`UPDATE market_records SET kind = ?, qty = ?, unit_price = ?, discount = ?, note = ?
+		`UPDATE market_records SET kind = ?, qty = ?, unit_price = ?, discount = ?, payment = ?, note = ?
 		 WHERE id = ?`,
-		r.Kind, int64(r.Qty), int64(r.UnitPrice), int64(r.Discount), r.Note, r.ID)
+		r.Kind, int64(r.Qty), int64(r.UnitPrice), int64(r.Discount), r.Payment, r.Note, r.ID)
 	return err
 }
 

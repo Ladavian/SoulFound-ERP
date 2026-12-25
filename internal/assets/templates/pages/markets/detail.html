@@ -270,6 +270,12 @@
       <div class="card__head">
         <div class="card__title">活动费用<span class="card__sub">摊位费可设一口价或按销售额扣点</span></div>
       </div>
+      <div class="card__body" style="padding-bottom:0">
+        <div class="tiny muted">
+          按销售额扣点的基数 = 线上收款销售额 <b>{{money .Totals.FeeBase}}</b>{{if .Totals.CashRevenue}}（现金收款 {{money .Totals.CashRevenue}} 不扣点）{{end}}。
+          收银时每笔销售可选「线上（扣点）」或「现金（不扣点）」。
+        </div>
+      </div>
       <form hx-post="/markets/{{$m.ID}}/expenses" hx-target="#market-panel" hx-swap="outerHTML"
             x-data="{ extra: 0 }">
         <div class="table-wrap">
