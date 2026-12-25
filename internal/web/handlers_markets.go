@@ -253,6 +253,13 @@ func (s *Server) handleMarketDetail(w http.ResponseWriter, r *http.Request) {
 
 // renderMarketPanel 重新渲染面板片段（HTMX 局部刷新）。
 func (s *Server) renderMarketPanel(w http.ResponseWriter, r *http.Request, marketID int64) {
+	// 兜底：不是 HTMX 请求（普通表单提交 / 没有 JS）时，
+	// 不能把这个片段当整页回给浏览器（会没有 CSS，页面错乱）。
+	// 整页跳回市集详情。
+	if !isHTMX(r) {
+		s.redirect(w, r, "/markets/"+strconv.FormatInt(marketID, 10))
+		return
+	}
 	panel, err := s.marketPanelData(r, marketID)
 	if err != nil {
 		s.failPartial(w, r, "markets/detail", "market_panel", nil, err)

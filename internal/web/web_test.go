@@ -4300,3 +4300,47 @@ func TestMarketItemDeleteNoFragmentPage(t *testing.T) {
 		t.Error("HTMX 删除应返回 market_panel 片段")
 	}
 }
+
+// TestNonHTMXPostToMarketPartialRedirects 非 HTMX 的提交要整页跳转，不能回片段。
+//
+// 同「删除产品」那类问题：市集/收银台这些接口原本只服务 HTMX 局部刷新，
+// 普通表单提交（或没有 JS）会收到一个没有页面框架的片段 → 页面错乱。
+// 现在渲染助手里有兜底：不是 HTMX → 303 跳回对应整页。
+func TestNonHTMXPostToMarketPartialRedirects(t *testing.T) {
+	h, svc, cfg := testApp(t)
+	ctx := context.Background()
+	cookie := doLogin(t, h, cfg, "admin", "admin123")
+
+	pid, err := svc.Store.CreateProduct(ctx, &model.Product{
+		SKU: "NONHX-1", Name: "非HTMX测试品", Unit: "瓶",
+		SalePrice: model.MustMoney("100"), IsActive: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	post(t, h, "/markets/new", url.Values{
+		"name": {"非HTMX测试市集"}, "start_date": {"2026-12-26"}, "end_date": {"2026-12-26"},
+	}, cookie)
+	markets, _ := svc.Store.ListMarkets(ctx, store.MarketFilter{Keyword: "非HTMX测试"})
+	mid := markets[0].ID
+	mkt := strconv.FormatInt(mid, 10)
+
+	// 普通表单提交「添加产品」→ 应 303 跳回详情，而不是 200 片段
+	code, _ := post(t, h, "/markets/"+mkt+"/items",
+		url.Values{"product_id": {strconv.FormatInt(pid, 10)}}, cookie)
+	if code != http.StatusSeeOther {
+		t.Errorf("非 HTMX 添加产品应 303，实际 %d（回片段会乱页）", code)
+	}
+
+	// 普通提交扫码 → 303 跳回收银台
+	code, _ = post(t, h, "/markets/"+mkt+"/scan", url.Values{"code": {""}}, cookie)
+	if code != http.StatusSeeOther {
+		t.Errorf("非 HTMX 扫码应 303 跳回收银台，实际 %d", code)
+	}
+
+	// HTMX 调用仍然回片段（不被兜底影响）
+	code, body := postHTMX(t, h, "/markets/"+mkt+"/scan", url.Values{"code": {""}}, cookie)
+	if code != http.StatusOK || !strings.Contains(body, `class="pos-stats"`) {
+		t.Errorf("HTMX 扫码应 200 且返回 pos_panel 片段，实际 code=%d", code)
+	}
+}

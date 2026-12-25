@@ -131,6 +131,11 @@ func (s *Server) posPanelData(r *http.Request, marketID int64, view map[string]a
 
 // renderPOSPanel 局部刷新收银台面板。
 func (s *Server) renderPOSPanel(w http.ResponseWriter, r *http.Request, marketID int64, view map[string]any) {
+	// 兜底：非 HTMX 的普通提交 → 整页跳回收银台，而不是把片段当整页显示。
+	if !isHTMX(r) {
+		s.redirect(w, r, "/markets/"+strconv.FormatInt(marketID, 10)+"/pos")
+		return
+	}
 	data, err := s.posPanelData(r, marketID, view)
 	if err != nil {
 		s.failPartial(w, r, "markets/pos", "pos_panel", nil, err)
