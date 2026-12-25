@@ -119,6 +119,7 @@ func (s *Server) posPanelData(r *http.Request, marketID int64, view map[string]a
 		"UnknownCode":   "",
 		"BindProducts":  nil,
 		"QtyOne":        oneBottle(),
+		"ScanKind":      model.RecordSale,
 	}
 	for k, v := range view {
 		data[k] = v
@@ -185,6 +186,7 @@ func (s *Server) handleAddRecord(w http.ResponseWriter, r *http.Request) {
 	label := model.RecordKindLabel(kind)
 	s.renderPOSPanel(w, r, marketID, map[string]any{
 		"ScanNotice": label + " 已记录",
+		"ScanKind":   kind,
 	})
 }
 
@@ -218,6 +220,23 @@ func (s *Server) handleUpdateRecord(w http.ResponseWriter, r *http.Request) {
 	s.renderPOSPanel(w, r, marketID, map[string]any{"ScanNotice": "已保存修改"})
 }
 
+// posScanKind 读取扫码 / 手动出库选中的类型；不认识的一律按「销售」。
+func posScanKind(f *formReader) string {
+	k := strings.TrimSpace(f.Str("kind"))
+	if _, ok := model.RecordKindLabels[k]; ok {
+		return k
+	}
+	return model.RecordSale
+}
+
+// posScanNotice 出库后的提示文字（带类型）。
+func posScanNotice(prefix, name, kind string) string {
+	if kind == model.RecordSale {
+		return prefix + "：" + name
+	}
+	return prefix + "（" + model.RecordKindLabel(kind) + "）：" + name
+}
+
 // handlePOSScan 扫码出库：识别条码 → 找到产品 → 记一笔销售。
 //
 // 条码没绑过产品时不直接报错，而是返回一份"这是哪个产品"的选择表单，
@@ -226,14 +245,16 @@ func (s *Server) handlePOSScan(w http.ResponseWriter, r *http.Request) {
 	marketID := pathID(r, "id")
 	f := newFormReader(r)
 	code := strings.TrimSpace(f.Str("code"))
+	kind := posScanKind(f)
 	if code == "" {
-		s.renderPOSPanel(w, r, marketID, map[string]any{"ScanError": "没有读到条码内容，请对准条形码再试一次"})
+		s.renderPOSPanel(w, r, marketID, map[string]any{
+			"ScanError": "没有读到条码内容，请对准条形码再试一次", "ScanKind": kind})
 		return
 	}
 
 	res, err := s.svc.LookupBarcode(r.Context(), code)
 	if err != nil {
-		s.renderPOSPanel(w, r, marketID, map[string]any{"ScanError": userMessage(err)})
+		s.renderPOSPanel(w, r, marketID, map[string]any{"ScanError": userMessage(err), "ScanKind": kind})
 		return
 	}
 	if res.Product == nil {
@@ -245,6 +266,7 @@ func (s *Server) handlePOSScan(w http.ResponseWriter, r *http.Request) {
 		s.renderPOSPanel(w, r, marketID, map[string]any{
 			"UnknownCode":  code,
 			"BindProducts": options,
+			"ScanKind":     kind,
 			"ScanError":    "这个条码还没有绑过产品，请选择它属于哪个产品（确认后会自动记住）",
 		})
 		return
@@ -252,16 +274,17 @@ func (s *Server) handlePOSScan(w http.ResponseWriter, r *http.Request) {
 
 	if _, err := s.svc.AddMarketRecord(r.Context(), marketID, service.MarketRecordInput{
 		ProductID: res.Product.ID,
-		Kind:      model.RecordSale,
+		Kind:      kind,
 		Qty:       oneBottle(),
 		Channel:   "scan",
 		Barcode:   code,
 	}, currentUser(r)); err != nil {
-		s.renderPOSPanel(w, r, marketID, map[string]any{"ScanError": userMessage(err)})
+		s.renderPOSPanel(w, r, marketID, map[string]any{"ScanError": userMessage(err), "ScanKind": kind})
 		return
 	}
 	s.renderPOSPanel(w, r, marketID, map[string]any{
-		"ScanNotice": "已扫码出库：" + res.Product.Name,
+		"ScanNotice": posScanNotice("已扫码出库", res.Product.Name, kind),
+		"ScanKind":   kind,
 	})
 }
 
@@ -270,6 +293,7 @@ func (s *Server) handlePOSScanBind(w http.ResponseWriter, r *http.Request) {
 	marketID := pathID(r, "id")
 	f := newFormReader(r)
 	code := strings.TrimSpace(f.Str("code"))
+	kind := posScanKind(f)
 	productID := f.ID("product_id", "产品")
 	if code == "" || productID == 0 {
 		s.renderPOSPanel(w, r, marketID, map[string]any{"ScanError": "请选择产品后再确认"})
@@ -282,12 +306,12 @@ func (s *Server) handlePOSScanBind(w http.ResponseWriter, r *http.Request) {
 	product, _ := s.svc.Store.ProductByID(r.Context(), productID)
 	if _, err := s.svc.AddMarketRecord(r.Context(), marketID, service.MarketRecordInput{
 		ProductID: productID,
-		Kind:      model.RecordSale,
+		Kind:      kind,
 		Qty:       oneBottle(),
 		Channel:   "scan",
 		Barcode:   code,
 	}, currentUser(r)); err != nil {
-		s.renderPOSPanel(w, r, marketID, map[string]any{"ScanError": userMessage(err)})
+		s.renderPOSPanel(w, r, marketID, map[string]any{"ScanError": userMessage(err), "ScanKind": kind})
 		return
 	}
 	name := "产品"
@@ -295,7 +319,8 @@ func (s *Server) handlePOSScanBind(w http.ResponseWriter, r *http.Request) {
 		name = product.Name
 	}
 	s.renderPOSPanel(w, r, marketID, map[string]any{
-		"ScanNotice": "已绑定条码并出库：" + name,
+		"ScanNotice": posScanNotice("已绑定条码并出库", name, kind),
+		"ScanKind":   kind,
 	})
 }
 

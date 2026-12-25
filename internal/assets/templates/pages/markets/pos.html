@@ -95,18 +95,59 @@
 
 {{/* ---------------- 扫码出库 ---------------- */}}
 <div class="scan-bar">
+  <form id="scan-form" hx-post="/markets/{{$m.ID}}/scan" hx-target="#pos-panel" hx-swap="outerHTML">
+    <input type="hidden" name="code" id="scan-code" value="">
+    <div class="scan-kinds" role="radiogroup" aria-label="出库类型">
+      <span class="scan-kinds__label">出库类型</span>
+      {{range .RecordKinds}}
+      <label class="scan-kind">
+        <input type="radio" name="kind" value="{{.Value}}"{{if eq .Value $.ScanKind}} checked{{end}}>
+        <span>{{.Label}}</span>
+      </label>
+      {{end}}
+    </div>
+  </form>
   <button class="btn btn--primary btn--lg scan-bar__btn" type="button"
           data-scan-submit="#scan-form" data-scan-label="扫码出库">
     {{template "icon" "scan"}}<span>扫码出库</span>
   </button>
-  <form id="scan-form" hx-post="/markets/{{$m.ID}}/scan" hx-target="#pos-panel" hx-swap="outerHTML">
-    <input type="hidden" name="code" id="scan-code" value="">
-  </form>
   <div class="scan-bar__hint">
-    对准酒瓶上的条形码即可自动记一笔销售；也可以直接点下面的产品按钮。
+    先选上面的出库类型，再对准酒瓶上的条形码；每扫一次记 1 笔（默认「销售」）。
     <span class="scan-bar__warn" data-scan-status></span>
   </div>
 </div>
+
+{{/* 手动出库：不扫码，自己选产品、类型和数量 */}}
+<details class="manual-out">
+  <summary class="manual-out__summary">{{template "icon" "plus"}}<span>手动出库（不扫码，自己选）</span></summary>
+  <form class="manual-out__form" hx-post="/markets/{{$m.ID}}/records"
+        hx-target="#pos-panel" hx-swap="outerHTML">
+    <div class="field manual-out__wide">
+      <label class="field__label" for="manual-product">产品</label>
+      <select class="select" id="manual-product" name="product_id">
+        {{range .Tiles}}<option value="{{.Product.ID}}">{{.Product.Name}}{{if .Product.SKU}} · {{.Product.SKU}}{{end}}</option>{{end}}
+      </select>
+    </div>
+    <div class="field">
+      <label class="field__label" for="manual-kind">出库类型</label>
+      <select class="select" id="manual-kind" name="kind">
+        {{range .RecordKinds}}<option value="{{.Value}}">{{.Label}}</option>{{end}}
+      </select>
+    </div>
+    <div class="field">
+      <label class="field__label" for="manual-qty">数量</label>
+      <input class="input" id="manual-qty" name="qty" type="text" inputmode="decimal" value="1" autocomplete="off">
+    </div>
+    <div class="field manual-out__wide">
+      <label class="field__label" for="manual-price">单价（可不填，默认按产品售价）</label>
+      <input class="input" id="manual-price" name="unit_price" type="text" inputmode="decimal" value=""
+             placeholder="默认按售价" autocomplete="off">
+    </div>
+    <button class="btn btn--primary manual-out__submit" type="submit">
+      {{template "icon" "check"}}<span>确认出库</span>
+    </button>
+  </form>
+</details>
 
 {{if .UnknownCode}}
 <div class="card card--warn">
@@ -115,6 +156,7 @@
     <p class="muted">条码 <span class="mono">{{.UnknownCode}}</span> 还没有绑定产品。选择它属于哪个产品，确认后会自动记住，下次扫码直接出库。</p>
     <form hx-post="/markets/{{$m.ID}}/scan/bind" hx-target="#pos-panel" hx-swap="outerHTML">
       <input type="hidden" name="code" value="{{.UnknownCode}}">
+      <input type="hidden" name="kind" value="{{.ScanKind}}">
       <div class="field__label" style="margin-bottom:6px">这是哪个产品？点一下图片即可绑定并出库</div>
       <div class="pick-grid">
         {{range .BindProducts}}

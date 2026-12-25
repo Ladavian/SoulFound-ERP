@@ -821,6 +821,82 @@ input[type="week"], input[type="datetime-local"] {
   }
   .entry-table .entry-input { flex: 1; width: auto; max-width: 130px; }
   .entry-table .entry-input--price { max-width: 150px; }
+
+  /* ---------- 市集详情录入表：手机上一行 3 个字段 ----------
+     以前每个字段独占一行（带去一行、试饮一行……），一个产品要占十来行，
+     一屏看不了两个产品。现在改成 3 列网格：
+       产品（整行）
+       带去 / 试饮 / 销售
+       赠送 / 损耗 / 单价
+       优惠（整行，仅不带成本的账号）
+       销售额 / 净贡献
+       删除（整行）
+     不带成本的账号只有 7 个数字字段，让「优惠」占满一行就不会留空位。 */
+  .entry-table--market tr {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px 10px;
+    align-items: start;
+  }
+  .entry-table--market td {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 2px;
+    padding: 0;
+    min-width: 0;
+  }
+  .entry-table--market td::before { flex: none; font-size: 11.5px; line-height: 1.3; }
+  .entry-table--market td.entry-cell--name {
+    grid-column: 1 / -1;
+    display: block;
+    padding-bottom: 8px;
+    border-bottom: 1px dashed var(--line);
+    margin-bottom: 2px;
+  }
+  .entry-table--market td.right {
+    grid-column: 1 / -1;
+    display: flex;
+    justify-content: flex-end;
+    padding-top: 4px;
+    border-top: 1px dashed var(--line);
+  }
+  .entry-table--market td.right::before { display: none; }
+  .entry-table--market .entry-input { width: 100%; max-width: none; }
+  .entry-table--market .entry-input--price { max-width: none; }
+  .entry-table--market:not(.entry-table--cost) td[data-label="优惠"] { grid-column: 1 / -1; }
+
+  /* 表尾合计：曾经在手机上每格都带一个空标签位，挤得错位。
+     改成一块紧凑的「标签 值」汇总条。 */
+  .entry-table--market tfoot { display: block; width: 100%; }
+  .entry-table--market tfoot tr {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px 16px;
+    padding: 10px 12px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--surface-2);
+    margin-bottom: 10px;
+  }
+  .entry-table--market tfoot td {
+    display: inline-flex;
+    flex-direction: row;
+    align-items: baseline;
+    gap: 4px;
+    padding: 0;
+    font-size: 13px;
+    width: auto;          /* 旧的 .entry-table td { width:100% } 会把每项撑成整行 */
+    border-top: 0;        /* 桌面表尾的横线在汇总条里不需要 */
+    background: transparent;
+  }
+  .entry-table--market tfoot td::before { content: attr(data-label); font-size: 11.5px; color: var(--text-3); }
+  .entry-table--market tfoot td.entry-total__title { flex: 0 0 100%; font-weight: 650; font-size: 13.5px; }
+  .entry-table--market tfoot td.entry-total__title::before { display: none; }
+  .entry-table--market tfoot td.entry-total__empty { display: none; }
+  /* 桌面样式 table.data tfoot td 比上面的选择器更具体（带 table.data），
+     它带出来的横线与底色在汇总条里还在，这里用同样的权重压掉。 */
+  table.entry-table--market tfoot td { border-top: 0; border-bottom: 0; background: transparent; }
 }
 
 @media (max-width: 560px) {
@@ -1002,6 +1078,50 @@ canvas { max-width: 100%; }
 .scan-bar__btn { width: 100%; }
 .scan-bar__hint { font-size: 12px; color: var(--text-3); margin-top: 6px; overflow-wrap: anywhere; }
 .scan-bar__warn { color: var(--warn); font-weight: 600; }
+
+/* 扫码出库前先选类型：销售 / 试饮 / 赠送 / 损耗。
+   以前扫码只能记销售，其他类型没法选。 */
+.scan-kinds {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
+  margin-bottom: 8px;
+}
+.scan-kinds__label { font-size: 12px; color: var(--text-3); margin-right: 2px; }
+.scan-kind { position: relative; cursor: pointer; }
+.scan-kind input {
+  position: absolute; opacity: 0; width: 1px; height: 1px; pointer-events: none;
+}
+.scan-kind span {
+  display: inline-block; padding: 7px 13px;
+  border: 1px solid var(--line-strong); border-radius: 999px;
+  font-size: 13px; line-height: 1.2; background: var(--surface); color: var(--text);
+  -webkit-tap-highlight-color: transparent;
+}
+.scan-kind input:checked + span {
+  background: var(--brand-600); border-color: var(--brand-600); color: #fff; font-weight: 600;
+}
+.scan-kind input:focus-visible + span { outline: 2px solid var(--brand-300); outline-offset: 2px; }
+
+/* 手动出库（不扫码）：折叠块 + 两列表单 */
+.manual-out {
+  margin-bottom: 12px; border: 1px solid var(--line); border-radius: var(--radius);
+  background: var(--surface); box-shadow: var(--shadow-sm);
+}
+.manual-out__summary {
+  display: flex; align-items: center; gap: 8px; cursor: pointer;
+  padding: 11px 13px; font-weight: 600; font-size: 13.5px; list-style: none;
+}
+.manual-out__summary::-webkit-details-marker { display: none; }
+.manual-out__summary::after {
+  content: "展开"; margin-left: auto; font-size: 12px; font-weight: 500; color: var(--text-3);
+}
+.manual-out[open] .manual-out__summary::after { content: "收起"; }
+.manual-out__form {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px; padding: 0 13px 13px;
+}
+.manual-out__wide { grid-column: 1 / -1; }
+.manual-out__submit { grid-column: 1 / -1; min-height: 44px; justify-content: center; }
+.manual-out__form .select, .manual-out__form .input { width: 100%; min-width: 0; }
 
 .pos-grid {
   display: grid;

@@ -1016,3 +1016,46 @@ func TestTemplatesHaveBalancedDivs(t *testing.T) {
 		t.Fatal("没找到模板文件")
 	}
 }
+
+// TestMarketDetailMobileCompact 市集详情在手机上要紧凑，合计不能错乱。
+//
+// 用户反馈（手机）：产品一行一个字段，太占地方；下面的合计显示异常。
+// 现在：录入表加 entry-table--market，手机上 3 列并排；
+// 表尾合计改成 flex 汇总条，并给每个合计项补上 data-label。
+func TestMarketDetailMobileCompact(t *testing.T) {
+	tpl, err := os.ReadFile("../assets/templates/pages/markets/detail.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := string(tpl)
+	if !strings.Contains(ts, "entry-table--market") {
+		t.Error("市集详情表缺 entry-table--market（手机紧凑排版靠它）")
+	}
+	for _, label := range []string{`data-label="带去"`, `data-label="试饮"`, `data-label="销售"`,
+		`data-label="赠送"`, `data-label="损耗"`, `data-label="销售额"`, `data-label="净贡献"`} {
+		if !strings.Contains(ts, label) {
+			t.Errorf("市集详情合计行缺少 %s 标签（手机上合计会没有说明）", label)
+		}
+	}
+	if !strings.Contains(ts, `class="entry-total__title"`) {
+		t.Error("市集合计行缺 entry-total__title")
+	}
+
+	css, err := os.ReadFile("../assets/static/css/app.css")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cs := string(css)
+	for _, need := range []string{
+		".entry-table--market tr {",
+		"grid-template-columns: repeat(3, minmax(0, 1fr));",
+		".entry-table--market tfoot tr {",
+		"flex-wrap: wrap;",
+		"width: auto;",
+		"border-bottom: 0;",
+	} {
+		if !strings.Contains(cs, need) {
+			t.Errorf("样式缺少手机紧凑排版 / 合计修复关键规则：%s", need)
+		}
+	}
+}

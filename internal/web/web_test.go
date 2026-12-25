@@ -4058,3 +4058,89 @@ func checkMoney(t *testing.T, name string, got model.Money, want string) {
 		t.Errorf("%s 应为 %s，实际 %s", name, w, got)
 	}
 }
+
+// TestPOSScanKindsAndManualOut 收银台：扫码可选类型 + 手动出库。
+//
+// 用户反馈（手机现场）：收银台只有扫码出库、只能是销售，
+// 没有手动出库，其它出库类型选不了。
+func TestPOSScanKindsAndManualOut(t *testing.T) {
+	h, svc, cfg := testApp(t)
+	ctx := context.Background()
+	cookie := doLogin(t, h, cfg, "admin", "admin123")
+
+	pid, err := svc.Store.CreateProduct(ctx, &model.Product{
+		SKU: "POS-KIND-1", Name: "收银类型测试酒", Unit: "瓶",
+		SalePrice: model.MustMoney("200"), IsActive: true,
+		Barcode: "0690111122223",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	post(t, h, "/markets/new", url.Values{
+		"name": {"扫码类型测试市集"}, "start_date": {"2026-12-20"}, "end_date": {"2026-12-20"},
+	}, cookie)
+	markets, _ := svc.Store.ListMarkets(ctx, store.MarketFilter{Keyword: "扫码类型测试"})
+	if len(markets) == 0 {
+		t.Fatal("市集没建出来")
+	}
+	marketID := markets[0].ID
+	mkt := strconv.FormatInt(marketID, 10)
+
+	// 收银台页面上要有：出库类型选择（4 种）+ 手动出库表单
+	_, page := get(t, h, "/markets/"+mkt+"/pos", cookie)
+	for _, need := range []string{`name="kind"`, `value="sale"`, `value="tasting"`,
+		`value="gift"`, `value="loss"`, `class="manual-out"`, `id="manual-product"`,
+		`id="manual-qty"`, `name="product_id"`, "手动出库"} {
+		if !strings.Contains(page, need) {
+			t.Errorf("收银台缺少 %s（手机上无法选类型 / 手动出库）", need)
+		}
+	}
+
+	// 扫码：选「试饮」→ 记录应是试饮，来源 scan
+	_, body := postHTMX(t, h, "/markets/"+mkt+"/scan",
+		url.Values{"code": {"0690111122223"}, "kind": {"tasting"}}, cookie)
+	if !strings.Contains(body, "已扫码出库（试饮）") {
+		t.Error("扫码试饮后提示应写明类型")
+	}
+	recs, _ := svc.Store.MarketRecords(ctx, marketID, 0)
+	if len(recs) != 1 || recs[0].Kind != model.RecordTasting || recs[0].Channel != "scan" {
+		t.Fatalf("扫码试饮应记为试饮/scan，实际 %+v", recs)
+	}
+
+	// 扫码：选「赠送」
+	postHTMX(t, h, "/markets/"+mkt+"/scan",
+		url.Values{"code": {"0690111122223"}, "kind": {"gift"}}, cookie)
+	recs, _ = svc.Store.MarketRecords(ctx, marketID, 0)
+	if recs[0].Kind != model.RecordGift {
+		t.Errorf("扫码赠送应记为赠送，实际 %s", recs[0].Kind)
+	}
+
+	// 不选类型（旧调用）仍按销售
+	postHTMX(t, h, "/markets/"+mkt+"/scan",
+		url.Values{"code": {"0690111122223"}}, cookie)
+	recs, _ = svc.Store.MarketRecords(ctx, marketID, 0)
+	if recs[0].Kind != model.RecordSale {
+		t.Errorf("没传 kind 时应仍按销售，实际 %s", recs[0].Kind)
+	}
+
+	// 手动出库：选产品 + 类型「损耗」+ 数量 3
+	postHTMX(t, h, "/markets/"+mkt+"/records",
+		url.Values{"product_id": {strconv.FormatInt(pid, 10)}, "kind": {"loss"}, "qty": {"3"}}, cookie)
+	recs, _ = svc.Store.MarketRecords(ctx, marketID, 0)
+	if recs[0].Kind != model.RecordLoss || recs[0].Qty != model.MustQty("3") {
+		t.Errorf("手动出库损耗 3 瓶应记为 loss×3，实际 %s×%s", recs[0].Kind, recs[0].Qty)
+	}
+	if recs[0].Channel != "manual" {
+		t.Errorf("手动出库来源应为 manual，实际 %s", recs[0].Channel)
+	}
+
+	// 市集详情页：手机用的紧凑表格 class 与合计标签
+	_, detail := get(t, h, "/markets/"+mkt, cookie)
+	for _, need := range []string{"entry-table--market", `data-label="带去"`, `data-label="净贡献"`,
+		`class="entry-total__title"`} {
+		if !strings.Contains(detail, need) {
+			t.Errorf("市集详情缺少 %s", need)
+		}
+	}
+}

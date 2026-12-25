@@ -119,7 +119,7 @@
 
       {{if $m.Items}}
       <div class="table-wrap">
-        <table class="data entry-table">
+        <table class="data entry-table entry-table--market{{if $showCost}} entry-table--cost{{end}}">
           <thead>
             <tr>
               <th style="min-width:190px">产品</th>
@@ -208,19 +208,19 @@
           {{end}}
           </tbody>
           <tfoot>
-            <tr>
-              <td>合计 {{len $m.Items}} 个产品</td>
-              <td class="num">{{$m.CarriedQty}}</td>
-              <td class="num">{{$m.TastingQty}}</td>
-              <td class="num">{{$m.SoldQty}}</td>
-              <td class="num">{{$m.GiftQty}}</td>
-              <td class="num">{{$m.LossQty}}</td>
-              <td colspan="2"></td>
+            <tr class="entry-total">
+              <td class="entry-total__title">合计 {{len $m.Items}} 个产品</td>
+              <td class="num" data-label="带去">{{$m.CarriedQty}}</td>
+              <td class="num" data-label="试饮">{{$m.TastingQty}}</td>
+              <td class="num" data-label="销售">{{$m.SoldQty}}</td>
+              <td class="num" data-label="赠送">{{$m.GiftQty}}</td>
+              <td class="num" data-label="损耗">{{$m.LossQty}}</td>
+              <td class="entry-total__empty" colspan="2"></td>
               {{if $showCost}}
-              <td class="num">{{money .Totals.Revenue}}</td>
-              <td class="num {{if .Totals.NetProfit.IsNeg}}neg{{else}}pos{{end}}">{{money .Totals.NetProfit}}</td>
+              <td class="num" data-label="销售额">{{money .Totals.Revenue}}</td>
+              <td class="num {{if .Totals.NetProfit.IsNeg}}neg{{else}}pos{{end}}" data-label="净贡献">{{money .Totals.NetProfit}}</td>
               {{end}}
-              <td></td>
+              <td class="entry-total__empty"></td>
             </tr>
           </tfoot>
         </table>
