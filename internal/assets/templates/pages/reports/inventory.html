@@ -8,7 +8,7 @@
     </div>
   </div>
   <div class="page-head__actions">
-    <a class="btn" href="{{.ExportURL}}">{{template "icon" "download"}}<span>导出 Excel</span></a>
+{{if .Perms.Has "report.export"}}<a class="btn" href="{{.ExportURL}}">{{template "icon" "download"}}<span>导出 Excel</span></a>{{end}}
     <a class="btn" href="/inventory">{{template "icon" "box"}}<span>库存查询</span></a>
   </div>
 </div>

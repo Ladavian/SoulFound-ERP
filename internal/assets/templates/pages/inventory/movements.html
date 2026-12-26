@@ -8,7 +8,7 @@
     </div>
   </div>
   <div class="page-head__actions">
-    <a class="btn" href="{{.CSVURL}}">{{template "icon" "download"}}<span>导出 CSV</span></a>
+{{if .Perms.Has "report.export"}}<a class="btn" href="{{.CSVURL}}">{{template "icon" "download"}}<span>导出 CSV</span></a>{{end}}
     {{if .CanAdjust}}<a class="btn btn--primary" href="/inventory/adjust">{{template "icon" "adjust"}}<span>出入库登记</span></a>{{end}}
   </div>
 </div>

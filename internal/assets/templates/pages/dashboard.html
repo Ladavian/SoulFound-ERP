@@ -84,7 +84,7 @@
     <div class="card">
       <div class="card__head">
         <div class="card__title">最近市集</div>
-        <div class="card__actions"><a class="btn btn--sm btn--primary" href="/markets/new">{{template "icon" "plus"}}<span>新建市集</span></a></div>
+        {{if .Perms.Has "market.manage"}}<div class="card__actions"><a class="btn btn--sm btn--primary" href="/markets/new">{{template "icon" "plus"}}<span>新建市集</span></a></div>{{end}}
       </div>
       {{if .RecentMarkets}}
       <div class="table-wrap">
@@ -186,7 +186,7 @@
     <div class="card">
       <div class="card__head">
         <div class="card__title">今年畅销产品</div>
-        <div class="card__actions"><a class="btn btn--sm" href="/reports/products">明细</a></div>
+        {{if .ShowCost}}<div class="card__actions"><a class="btn btn--sm" href="/reports/products">明细</a></div>{{end}}
       </div>
       <div class="card__body">
         <div class="bar-list">

@@ -7,7 +7,7 @@
       当前平台：<strong>{{.PlatformLabel}}</strong>
     </div>
   </div>
-  {{if .UnmatchedLines}}
+  {{if and .UnmatchedLines (.Perms.Has "product.manage")}}
   <div class="page-head__actions">
     <a class="btn btn--primary" href="{{.UnmatchedURL}}">
       {{template "icon" "alert"}}<span>处理待绑定（{{.UnmatchedLines}} 行）</span>
@@ -78,18 +78,18 @@
   </div>
 </form>
 
-{{/* 汇总：只统计"有效"的行（交易关闭与退款成功的不算）。
+{{/* 汇总：只统计"有效"的行（交易关闭与全额退款的不算）。
      没绑定产品或没填电商成本的行单独提示，不混进毛利里。 */}}
 <div class="stat-grid">
   <div class="stat">
     <div class="stat__label">有效订单行</div>
     <div class="stat__value">{{.LineCount}}</div>
-    <div class="stat__hint">仅统计当前页的有效订单行</div>
+    <div class="stat__hint">全部筛选结果中的有效订单行</div>
   </div>
   <div class="stat">
     <div class="stat__label">实收金额</div>
     <div class="stat__value">{{money .Revenue}}</div>
-    <div class="stat__hint">当前页买家实付合计，已扣退款</div>
+    <div class="stat__hint">全部筛选结果实付合计，已扣退款</div>
   </div>
   <div class="stat">
     <div class="stat__label">电商成本</div>
@@ -98,13 +98,13 @@
   </div>
   <div class="stat">
     <div class="stat__label">毛利</div>
-    {{if .MissingCostAmount}}
+    {{if .MissingLines}}
       {{/* 还有行没有成本时，不把它当 0 成本算成毛利，
            否则毛利会虚高成全额收入；只报"能算准的那部分"。 */}}
       <div class="stat__value {{if .Profit.IsNeg}}neg{{else}}pos{{end}}">{{money .Profit}}</div>
       <div class="stat__hint warn">
         仅含已绑商品且填了电商成本的 {{money .KnownRevenue}}；
-        另有 <strong>{{money .MissingCostAmount}}</strong> 还没成本，
+        另有 {{.MissingLines}} 行实收 <strong>{{money .MissingCostAmount}}</strong> 还没成本，
         补齐后毛利才会完整
       </div>
     {{else}}
@@ -117,7 +117,7 @@
 <div class="grid grid--sidebar">
   <div>
     {{/* 待绑定商品：导入后第一件事 */}}
-    {{if .Unmatched}}
+    {{if and .Unmatched (.Perms.Has "product.manage")}}
     <div class="card">
       <div class="card__head">
         <div class="card__title">
@@ -175,13 +175,13 @@
           <span class="card__sub">共 {{.Total}} 张订单</span>
         </div>
         <div class="card__actions">
-          <button class="btn btn--sm" type="button" @click="exporting = !exporting">
+          {{if .Perms.Has "product.manage"}}<button class="btn btn--sm" type="button" @click="exporting = !exporting">
             {{template "icon" "download"}}<span>导入新订单</span>
-          </button>
+          </button>{{end}}
         </div>
       </div>
       <div class="card__body">
-        <form class="import-form" x-show="exporting" x-cloak
+        {{if .Perms.Has "product.manage"}}<form class="import-form" x-show="exporting" x-cloak
               method="post" action="/import/ec-orders" enctype="multipart/form-data">
           <div class="field">
             <label class="field__label" for="platform">平台</label>
@@ -189,8 +189,7 @@
               {{range .PlatformOptions}}<option value="{{.Value}}"{{if eq .Value $.Platform}} selected{{end}}>{{.Label}}</option>{{end}}
             </select>
             <div class="field__hint">
-              已跑通：淘宝 / 天猫。抖音、京东、小红书、微信小店已预留，
-              导出格式确认后逐个接。
+              可自动识别淘宝 / 天猫、京东和微信小店的订单格式。
             </div>
           </div>
           <div class="field span-2">
@@ -205,7 +204,7 @@
           <button class="btn btn--primary" type="submit">
             {{template "icon" "upload"}}<span>开始导入</span>
           </button>
-        </form>
+        </form>{{end}}
 
 
 
@@ -225,7 +224,7 @@
               {{range .Orders}}
               <tr>
                 <td class="row-cell--main">
-                  <a class="strong mono" href="/ecommerce/orders/{{.ID}}">{{.OrderNo}}</a>
+                  <a class="strong mono" href="/ecommerce/orders/{{.ID}}?back={{$.ReturnURL}}">{{.OrderNo}}</a>
                   <div class="cell-sub">
                     {{template "ec_status" .Status}}
                     {{if .UnmatchedCount}} <span class="badge badge--warn">{{.UnmatchedCount}} 行待绑定</span>{{end}}
@@ -262,7 +261,7 @@
         {{template "pager" (dict "Total" .Total "Page" .Page "TotalPages" .TotalPages
             "HasPrev" .HasPrev "HasNext" .HasNext "PrevURL" .PrevURL "NextURL" .NextURL)}}
         {{else}}
-        {{template "empty" (dict "Title" "还没有导入订单" "Text" "把淘宝导出的订单表格传上来，系统会按商品ID 自动对到 ERP 产品。")}}
+        {{template "empty" (dict "Title" "没有符合条件的订单" "Text" "请检查平台和筛选条件，或确认是否已导入订单。")}}
         {{end}}
       </div>
     </div>
@@ -273,14 +272,14 @@
       <div class="card__head"><div class="card__title">怎么走通</div></div>
       <div class="card__body">
         <ol class="plan-list">
-          <li><strong>导入订单</strong><span>传淘宝导出的表格，订单与明细入库</span></li>
+          <li><strong>导入订单</strong><span>上传平台导出的表格，订单与明细入库</span></li>
           <li><strong>绑定商品</strong><span>把平台商品ID 绑到 ERP 产品，写进产品档案</span></li>
           <li><strong>补电商成本</strong><span>在产品档案里填「电商成本价」，与市集口径分开</span></li>
           <li><strong>做对账单</strong><span>下一步按订单算实收、成本、毛利与平台费用</span></li>
         </ol>
       </div>
     </div>
-    {{if .Links}}
+    {{if and .Links (.Perms.Has "product.manage")}}
     <div class="card">
       <div class="card__head">
         <div class="card__title">已绑定<span class="card__sub">{{len .Links}} 条</span></div>

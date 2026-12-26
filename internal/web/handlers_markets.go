@@ -397,24 +397,21 @@ func (s *Server) handleMarketExpenses(w http.ResponseWriter, r *http.Request) {
 		if calc != model.ExpenseCalcPercent {
 			calc = model.ExpenseCalcFixed
 		}
-		amount, err := model.ParseMoney(at(amounts, i))
-		if err != nil {
-			f.AddError("第 %d 行费用金额格式不正确", i+1)
-			continue
-		}
-		rate := parseRatePercent(at(rates, i))
-		if rate < 0 || rate > 10000 {
-			f.AddError("第 %d 行扣点比例应在 0-100 之间", i+1)
-			continue
-		}
+		var amount model.Money
+		var rate int
 		if calc == model.ExpenseCalcPercent {
-			if rate == 0 {
-				f.AddError("第 %d 行选择了按销售额扣点，请填写比例", i+1)
+			rate = parseRatePercent(at(rates, i))
+			if rate <= 0 || rate > 10000 {
+				f.AddError("第 %d 行选择了按销售额扣点，请填写比例（大于 0 且不超过 100）", i+1)
 				continue
 			}
-			amount = 0 // 按比例扣点时不用「金额」字段
 		} else {
-			rate = 0 // 一口价不用「比例」字段
+			var err error
+			amount, err = model.ParseMoney(at(amounts, i))
+			if err != nil {
+				f.AddError("第 %d 行费用金额格式不正确", i+1)
+				continue
+			}
 		}
 		expenses = append(expenses, model.MarketExpense{
 			Category: at(categories, i),

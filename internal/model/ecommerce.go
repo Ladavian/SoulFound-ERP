@@ -35,7 +35,7 @@ func EcPlatformOptions() []Option {
 }
 
 // EcPlatformSupported 是否已经跑通的平台（导入解析按平台区分）。
-func EcPlatformSupported(p string) bool { return p == EcTaobao }
+func EcPlatformSupported(p string) bool { return p == EcTaobao || p == EcJD || p == EcWechat }
 
 // NormalizeEcSKU 规范化平台规格文本。
 //
@@ -214,28 +214,50 @@ type EcOrderItem struct {
 func (o EcOrder) IsClosed() bool { return strings.Contains(o.Status, "关闭") }
 
 // IsRefunded 是否整单退款成功。
-func (o EcOrder) IsRefunded() bool { return strings.Contains(o.RefundStatus, "退款成功") }
+func (o EcOrder) IsRefunded() bool { return strings.Contains(o.RefundLabel(), "退款成功") }
 
 // IsShipped 是否已发货。
 func (o EcOrder) IsShipped() bool {
 	return o.ShippedAt != "" || strings.Contains(o.Status, "已发货")
 }
 
-// Counts 该行是否算作有效销售：未关闭、未退款。
-func (i EcOrderItem) Counts() bool {
-	if strings.Contains(i.ItemStatus, "关闭") || strings.Contains(i.RefundStatus, "退款成功") {
-		return false
+func (i EcOrderItem) FullyRefunded() bool {
+	if i.RefundAmount > 0 {
+		return i.RefundAmount >= i.PaidAmount
 	}
-	return true
+	return strings.Contains(i.RefundStatus, "退款成功")
 }
 
-// NetPaid 扣掉退款后的实付金额。
-func (i EcOrderItem) NetPaid() Money {
-	if i.RefundAmount > 0 && i.RefundAmount < i.PaidAmount {
-		return i.PaidAmount - i.RefundAmount
+// Counts 部分退款保留剩余销售额，关闭和全退行不计销售与成本。
+func (i EcOrderItem) Counts() bool {
+	return !strings.Contains(i.ItemStatus, "关闭") && !i.FullyRefunded()
+}
+
+// RefundLabel 按明细重新判断，兼容历史导入时整单状态取首行的情况。
+func (o EcOrder) RefundLabel() string {
+	full, partial := 0, false
+	for _, it := range o.Items {
+		if it.FullyRefunded() {
+			full++
+		} else if it.RefundAmount > 0 {
+			partial = true
+		}
 	}
-	if strings.Contains(i.RefundStatus, "退款成功") {
+	if full > 0 && full == len(o.Items) {
+		return "退款成功"
+	}
+	if full > 0 || partial {
+		return "部分退款"
+	}
+	return o.RefundStatus
+}
+
+func (i EcOrderItem) NetPaid() Money {
+	if !i.Counts() {
 		return 0
+	}
+	if i.RefundAmount > 0 {
+		return i.PaidAmount - i.RefundAmount
 	}
 	return i.PaidAmount
 }
@@ -245,7 +267,7 @@ func (i EcOrderItem) NetPaid() Money {
 // 没填电商成本时返回 0，界面上会提示去补，
 // 避免用平均成本算出一个"看起来对但口径不对"的毛利。
 func (i EcOrderItem) ItemCost() Money {
-	if i.EcCost <= 0 {
+	if !i.Counts() || i.EcCost <= 0 {
 		return 0
 	}
 	return MulQty(i.Qty, i.EcCost)
@@ -306,7 +328,15 @@ func (o EcOrder) CostTotal() Money {
 }
 
 // Profit 订单毛利。
-func (o EcOrder) Profit() Money { return o.NetTotal() - o.CostTotal() }
+func (o EcOrder) Profit() Money {
+	var profit Money
+	for _, it := range o.Items {
+		if it.Matched() && it.EcCost > 0 {
+			profit += it.ItemProfit()
+		}
+	}
+	return profit
+}
 
 // Margin 毛利率（%）。
 func (o EcOrder) Margin() float64 { return Ratio(o.Profit(), o.NetTotal()) }
@@ -314,7 +344,7 @@ func (o EcOrder) Margin() float64 { return Ratio(o.Profit(), o.NetTotal()) }
 // HasMissingCost 是否还有没填电商成本的行（这种行算出来的毛利不准）。
 func (o EcOrder) HasMissingCost() bool {
 	for _, it := range o.Items {
-		if it.Matched() && it.EcCost <= 0 {
+		if it.Counts() && (!it.Matched() || it.EcCost <= 0) {
 			return true
 		}
 	}

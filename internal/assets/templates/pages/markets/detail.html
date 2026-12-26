@@ -17,7 +17,7 @@
     <a class="btn" href="/markets">{{template "icon" "back"}}<span>市集列表</span></a>
     {{if not $m.IsSettled}}<a class="btn btn--primary" href="/markets/{{$m.ID}}/pos">{{template "icon" "cart"}}<span>打开收银台</span></a>{{end}}
     {{if and .CanManage (not $m.IsSettled)}}<a class="btn" href="/markets/{{$m.ID}}/edit">{{template "icon" "edit"}}<span>编辑信息</span></a>{{end}}
-    {{if $showCost}}<a class="btn" href="/export/market.xlsx?id={{$m.ID}}">{{template "icon" "download"}}<span>导出 Excel</span></a>{{end}}
+{{if .Perms.Has "report.export"}}{{if $showCost}}<a class="btn" href="/export/market.xlsx?id={{$m.ID}}">{{template "icon" "download"}}<span>导出 Excel</span></a>{{end}}{{end}}
   </div>
 </div>
 

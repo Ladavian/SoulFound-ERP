@@ -70,7 +70,8 @@ func (s *Server) posPanelData(r *http.Request, marketID int64, view map[string]a
 		}
 		product := p
 		it := itemOf[product.ID]
-		out := service.OutQtyOf(m.Records, product.ID)
+		line := byProduct[product.ID]
+		out := line.SoldQty + line.TastingQty + line.GiftQty + line.LossQty
 		tile := posTile{
 			Product:  &product,
 			Item:     it,
@@ -81,7 +82,9 @@ func (s *Server) posPanelData(r *http.Request, marketID int64, view map[string]a
 		}
 		if it != nil {
 			tile.Left = it.CarriedQty - out
-			tile.Warning = service.StockWarning(*it, m.Records)
+			if it.CarriedQty > 0 && out > it.CarriedQty {
+				tile.Warning = "已超出带去数量 " + (out - it.CarriedQty).String()
+			}
 		}
 		tiles = append(tiles, tile)
 	}
@@ -231,15 +234,6 @@ func (s *Server) handleUpdateRecord(w http.ResponseWriter, r *http.Request) {
 	s.renderPOSPanel(w, r, marketID, map[string]any{"ScanNotice": "已保存修改"})
 }
 
-// posScanKind 读取扫码 / 手动出库选中的类型；不认识的一律按「销售」。
-func posScanKind(f *formReader) string {
-	k := strings.TrimSpace(f.Str("kind"))
-	if _, ok := model.RecordKindLabels[k]; ok {
-		return k
-	}
-	return model.RecordSale
-}
-
 // posPayment 读取收款方式：只有明确选了现金才是 cash，其余都按线上（扣点）。
 func posPayment(f *formReader) string {
 	if strings.TrimSpace(f.Str("payment")) == model.PaymentCash {
@@ -256,98 +250,66 @@ func posScanNotice(prefix, name, kind string) string {
 	return prefix + "（" + model.RecordKindLabel(kind) + "）：" + name
 }
 
-// handlePOSScan 扫码出库：识别条码 → 找到产品 → 记一笔销售。
-//
-// 条码没绑过产品时不直接报错，而是返回一份"这是哪个产品"的选择表单，
-// 现场确认一次就完成绑定，下次再扫就能直接出库。
-func (s *Server) handlePOSScan(w http.ResponseWriter, r *http.Request) {
+func (s *Server) handlePOSScan(w http.ResponseWriter, r *http.Request)     { s.submitScan(w, r, false) }
+func (s *Server) handlePOSScanBind(w http.ResponseWriter, r *http.Request) { s.submitScan(w, r, true) }
+
+func (s *Server) submitScan(w http.ResponseWriter, r *http.Request, bind bool) {
 	marketID := pathID(r, "id")
 	f := newFormReader(r)
-	code := strings.TrimSpace(f.Str("code"))
-	kind := posScanKind(f)
-	payment := posPayment(f)
+	code, kind, payment, key := f.Str("code"), f.Str("kind"), f.Str("payment"), f.Str("request_id")
+	if kind == "" {
+		kind = model.RecordSale
+	}
+	if payment == "" {
+		payment = model.PaymentOnline
+	}
+	view := map[string]any{"ScanKind": kind, "Payment": payment, "ScanRequest": key}
+	fail := func(msg string) {
+		view["ScanError"] = msg
+		s.renderPOSPanel(w, r, marketID, view)
+	}
 	if code == "" {
-		s.renderPOSPanel(w, r, marketID, map[string]any{
-			"ScanError": "没有读到条码内容，请对准条形码再试一次", "ScanKind": kind, "Payment": payment})
+		fail("没有读到条码内容，请对准条形码再试一次")
 		return
 	}
-
-	res, err := s.svc.LookupBarcode(r.Context(), code)
-	if err != nil {
-		s.renderPOSPanel(w, r, marketID, map[string]any{"ScanError": userMessage(err), "ScanKind": kind})
-		return
-	}
-	if res.Product == nil {
-		options, err := s.productOptions(r)
-		if err != nil {
-			s.renderPOSPanel(w, r, marketID, map[string]any{"ScanError": userMessage(err)})
+	var id int64
+	if bind {
+		id = f.ID("product_id", "产品")
+		if id <= 0 {
+			fail("请选择产品后再确认")
 			return
 		}
-		s.renderPOSPanel(w, r, marketID, map[string]any{
-			"UnknownCode":  code,
-			"BindProducts": options,
-			"ScanKind":     kind,
-			"Payment":      payment,
-			"ScanError":    "这个条码还没有绑过产品，请选择它属于哪个产品（确认后会自动记住）",
-		})
+	}
+	receipt, err := s.svc.ScanMarket(r.Context(), marketID, code, kind, payment, key, id, currentUser(r))
+	if err != nil {
+		fail(userMessage(err))
 		return
 	}
-
-	if _, err := s.svc.AddMarketRecord(r.Context(), marketID, service.MarketRecordInput{
-		ProductID: res.Product.ID,
-		Kind:      kind,
-		Qty:       oneBottle(),
-		Channel:   "scan",
-		Payment:   payment,
-		Barcode:   code,
-	}, currentUser(r)); err != nil {
-		s.renderPOSPanel(w, r, marketID, map[string]any{"ScanError": userMessage(err), "ScanKind": kind, "Payment": payment})
+	if receipt.ID == 0 {
+		options, err := s.productOptions(r)
+		if err != nil {
+			fail(userMessage(err))
+			return
+		}
+		view["UnknownCode"] = code
+		view["BindProducts"] = options
+		fail("这个条码还没有绑过产品，尚未记账，请选择对应产品")
 		return
 	}
-	s.renderPOSPanel(w, r, marketID, map[string]any{
-		"ScanNotice": posScanNotice("已扫码出库", res.Product.Name, kind),
-		"ScanKind":   kind,
-		"Payment":    payment,
-	})
-}
-
-// handlePOSScanBind 扫码后绑定条码到产品，并顺手记一笔销售。
-func (s *Server) handlePOSScanBind(w http.ResponseWriter, r *http.Request) {
-	marketID := pathID(r, "id")
-	f := newFormReader(r)
-	code := strings.TrimSpace(f.Str("code"))
-	kind := posScanKind(f)
-	payment := posPayment(f)
-	productID := f.ID("product_id", "产品")
-	if code == "" || productID == 0 {
-		s.renderPOSPanel(w, r, marketID, map[string]any{"ScanError": "请选择产品后再确认"})
-		return
+	prefix := "已扫码出库"
+	if bind {
+		prefix = "已绑定条码并出库"
 	}
-	if err := s.svc.BindProductBarcode(r.Context(), productID, code, currentUser(r)); err != nil {
-		s.renderPOSPanel(w, r, marketID, map[string]any{"ScanError": userMessage(err)})
-		return
+	if receipt.Replayed {
+		prefix = "该笔已保存，未重复记账"
 	}
-	product, _ := s.svc.Store.ProductByID(r.Context(), productID)
-	if _, err := s.svc.AddMarketRecord(r.Context(), marketID, service.MarketRecordInput{
-		ProductID: productID,
-		Kind:      kind,
-		Qty:       oneBottle(),
-		Channel:   "scan",
-		Payment:   payment,
-		Barcode:   code,
-	}, currentUser(r)); err != nil {
-		s.renderPOSPanel(w, r, marketID, map[string]any{"ScanError": userMessage(err), "ScanKind": kind, "Payment": payment})
-		return
+	notice := posScanNotice(prefix, receipt.Product, kind) + " × 1"
+	if kind == model.RecordSale {
+		notice += " · " + model.PaymentLabel(payment)
 	}
-	name := "产品"
-	if product != nil {
-		name = product.Name
-	}
-	s.renderPOSPanel(w, r, marketID, map[string]any{
-		"ScanNotice": posScanNotice("已绑定条码并出库", name, kind),
-		"ScanKind":   kind,
-		"Payment":    payment,
-	})
+	view["ScanNotice"] = notice + " · 流水 #" + strconv.FormatInt(receipt.ID, 10)
+	w.Header().Set("X-Scan-Record", strconv.FormatInt(receipt.ID, 10))
+	s.renderPOSPanel(w, r, marketID, view)
 }
 
 // handleBarcodeLookup 供产品档案"扫码录入"使用：只返回条码对应的产品，不记账。

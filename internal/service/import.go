@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	"icewine-erp/internal/model"
 	"icewine-erp/internal/store"
@@ -102,31 +103,57 @@ func (s *Service) ImportProducts(ctx context.Context, rows []ProductImportRow, u
 		if existing != nil {
 			product = existing
 		}
-		product.SKU = sku
+		if existing == nil || strings.TrimSpace(row.SKU) != "" {
+			product.SKU = sku
+		}
 		product.Name = name
-		product.NameEn = strings.TrimSpace(row.ShortName) // 简称先放在别名里，便于搜索
+		if v := strings.TrimSpace(row.ShortName); v != "" {
+			product.NameEn = v
+		} // 简称先放在别名里，便于搜索
 		if cat := strings.TrimSpace(row.Category); cat != "" {
 			product.Category = cat
 		} else if product.Category == "" {
 			product.Category = model.DefaultCategory
 		}
-		product.Brand = strings.TrimSpace(row.Brand)
-		product.Origin = strings.TrimSpace(row.Origin)
-		product.Unit = strings.TrimSpace(row.Unit)
+		if v := strings.TrimSpace(row.Brand); v != "" {
+			product.Brand = v
+		}
+		if v := strings.TrimSpace(row.Origin); v != "" {
+			product.Origin = v
+		}
+		if v := strings.TrimSpace(row.Unit); v != "" {
+			product.Unit = v
+		}
 		if product.Unit == "" {
 			product.Unit = "瓶"
 		}
 		if product.BottlesPerCase <= 0 {
 			product.BottlesPerCase = 1
 		}
-		if v, err := model.ParseMoney(row.CostPrice); err == nil {
-			product.CostPrice = v
+		cost, ec := model.ParseMoney(row.CostPrice)
+		sale, es := model.ParseMoney(row.SalePrice)
+		low, el := model.ParseQty(row.LowStock)
+		opening, eo := model.ParseQty(row.OpeningQty)
+		if ec != nil || es != nil || el != nil || eo != nil || cost < 0 || sale < 0 || low < 0 || opening < 0 {
+			res.fail("第 %d 行：成本、售价、预警线和期初库存必须是非负数字", line)
+			continue
 		}
-		if v, err := model.ParseMoney(row.SalePrice); err == nil {
-			product.SalePrice = v
+		on := store.Today()
+		if opening > 0 && strings.TrimSpace(row.OpeningOn) != "" {
+			on = normalizeImportDate(row.OpeningOn)
+			if on == "" {
+				res.fail("第 %d 行：期初日期不正确", line)
+				continue
+			}
 		}
-		if v, err := model.ParseQty(row.LowStock); err == nil {
-			product.LowStockQty = v
+		if strings.TrimSpace(row.CostPrice) != "" {
+			product.CostPrice = cost
+		}
+		if strings.TrimSpace(row.SalePrice) != "" {
+			product.SalePrice = sale
+		}
+		if strings.TrimSpace(row.LowStock) != "" {
+			product.LowStockQty = low
 		}
 		if code := strings.TrimSpace(row.Barcode); code != "" {
 			// 条形码有唯一约束，被别的产品占用时保留本行产品但清掉条码，
@@ -142,8 +169,12 @@ func (s *Service) ImportProducts(ctx context.Context, rows []ProductImportRow, u
 				product.Barcode = code
 			}
 		}
-		product.Notes = strings.TrimSpace(row.Notes)
-		product.IsActive = true
+		if v := strings.TrimSpace(row.Notes); v != "" {
+			product.Notes = v
+		}
+		if existing == nil {
+			product.IsActive = true
+		}
 
 		if sup := strings.TrimSpace(row.Supplier); sup != "" {
 			id, ok := supplierCache[sup]
@@ -188,11 +219,6 @@ func (s *Service) ImportProducts(ctx context.Context, rows []ProductImportRow, u
 		}
 
 		// 期初库存：只在填了数字且当前没有库存记录时写入，避免重复导入叠加
-		opening, err := model.ParseQty(row.OpeningQty)
-		if err != nil {
-			res.fail("第 %d 行：期初库存格式不正确", line)
-			continue
-		}
 		if opening <= 0 {
 			continue
 		}
@@ -205,15 +231,10 @@ func (s *Service) ImportProducts(ctx context.Context, rows []ProductImportRow, u
 			// 已经有流水（例如先导了进货明细），就不再补期初，防止数量翻倍
 			continue
 		}
-		cost, _ := model.ParseMoney(row.CostPrice)
-		on := strings.TrimSpace(row.OpeningOn)
-		if on == "" {
-			on = store.Today()
-		}
 		if err := s.AdjustStock(ctx, AdjustInput{
 			ProductID:  productID,
 			Qty:        opening,
-			UnitCost:   cost,
+			UnitCost:   product.CostPrice,
 			OccurredOn: on,
 			Reason:     model.ReasonOpening,
 			Note:       "导入期初库存",
@@ -242,7 +263,8 @@ func (s *Service) ImportPurchases(ctx context.Context, rows []PurchaseImportRow,
 	var res ImportResult
 	type key struct{ date, supplier string }
 	groups := map[key][]PurchaseItemInput{}
-	notes := map[key]string{}
+	fees := map[key][2]model.Money{}
+	invalid := map[key]bool{}
 	var order []key
 
 	for i, row := range rows {
@@ -250,21 +272,6 @@ func (s *Service) ImportPurchases(ctx context.Context, rows []PurchaseImportRow,
 		res.Total++
 		if strings.TrimSpace(row.Product) == "" && strings.TrimSpace(row.SKU) == "" {
 			res.Skipped++
-			continue
-		}
-		product, err := s.findProductForImport(ctx, row.SKU, row.Product)
-		if err != nil {
-			res.fail("第 %d 行：%v", line, err)
-			continue
-		}
-		qty, err := model.ParseQty(row.Qty)
-		if err != nil || qty <= 0 {
-			res.fail("第 %d 行：数量不正确（%s）", line, row.Qty)
-			continue
-		}
-		price, err := model.ParseMoney(row.UnitPrice)
-		if err != nil {
-			res.fail("第 %d 行：单价格式不正确（%s）", line, row.UnitPrice)
 			continue
 		}
 		date := normalizeImportDate(row.Date)
@@ -277,37 +284,76 @@ func (s *Service) ImportPurchases(ctx context.Context, rows []PurchaseImportRow,
 			supplier = "未指定供应商"
 		}
 		k := key{date, supplier}
+		product, err := s.findProductForImport(ctx, row.SKU, row.Product)
+		if err != nil {
+			invalid[k] = true
+			res.fail("第 %d 行：%v", line, err)
+			continue
+		}
+		qty, err := model.ParseQty(row.Qty)
+		if err != nil || qty <= 0 {
+			invalid[k] = true
+			res.fail("第 %d 行：数量不正确（%s）", line, row.Qty)
+			continue
+		}
+		price, err := model.ParseMoney(row.UnitPrice)
+		if strings.TrimSpace(row.UnitPrice) == "" {
+			price = product.CostPrice
+		}
+		if err != nil {
+			invalid[k] = true
+			res.fail("第 %d 行：单价格式不正确（%s）", line, row.UnitPrice)
+			continue
+		}
+		pair := fees[k]
+		for j, raw := range []string{row.ShippingFee, row.TariffFee} {
+			if strings.TrimSpace(raw) == "" {
+				continue
+			}
+			amount, e := model.ParseMoney(raw)
+			if e != nil || amount < 0 || (pair[j] != 0 && amount != 0 && amount != pair[j]) {
+				invalid[k] = true
+				res.fail("第 %d 行：运费或关税格式错误，或与同单其他行不一致", line)
+				break
+			}
+			if amount != 0 {
+				pair[j] = amount
+			}
+		}
+		fees[k] = pair
 		if _, ok := groups[k]; !ok {
 			order = append(order, k)
 		}
 		groups[k] = append(groups[k], PurchaseItemInput{
 			ProductID: product.ID, Qty: qty, UnitPrice: price, Note: strings.TrimSpace(row.Note),
 		})
-		if notes[k] == "" && (row.ShippingFee != "" || row.TariffFee != "") {
-			notes[k] = "导入：" + row.ShippingFee + "/" + row.TariffFee
-		}
+
 	}
 
 	for _, k := range order {
+		if invalid[k] {
+			res.fail("%s %s：该采购单包含错误，整单未入库", k.date, k.supplier)
+			continue
+		}
 		items := groups[k]
 		supplierID, err := s.ensureSupplier(ctx, k.supplier)
 		if err != nil {
 			res.fail("%s %s：%v", k.date, k.supplier, err)
 			continue
 		}
-		shipping, _ := model.ParseMoney(notes[k])
+
 		id, err := s.SavePurchase(ctx, PurchaseInput{
 			SupplierID:   supplierID,
-			PurchaseDate: k.date,
-			Notes:        "由表格导入",
-			Items:        items,
+			PurchaseDate: k.date, ShippingCost: fees[k][0], TariffCost: fees[k][1],
+			Notes: "由表格导入",
+			Items: items,
 		}, user)
 		if err != nil {
 			res.fail("%s %s：保存采购单失败 %v", k.date, k.supplier, err)
 			continue
 		}
 		// 分摊费用留空时按 0 处理；确认后才真正入库
-		_ = shipping
+
 		if err := s.ConfirmPurchase(ctx, id, user); err != nil {
 			res.fail("%s %s：确认入库失败 %v", k.date, k.supplier, err)
 			continue
@@ -371,7 +417,7 @@ func (s *Service) ImportOutbound(ctx context.Context, rows []OutboundImportRow, 
 
 		// 没有市集名称的行（调拨、仓库货损等）走手工出库登记；
 		// 有市集名称的才写成市集现场记录。
-		if mktName == "" {
+		if mktName == "" || kind == "transfer" || kind == "adjust_out" {
 			key := date + "|" + kind
 			manual[key] = append(manual[key], struct {
 				product *model.Product
@@ -382,12 +428,17 @@ func (s *Service) ImportOutbound(ctx context.Context, rows []OutboundImportRow, 
 			}{product, qty, manualReasonForKind(kind), date, strings.TrimSpace(row.Note)})
 			continue
 		}
+		price, e := model.ParseMoney(row.Price)
+		if e != nil || price < 0 {
+			res.fail("第 %d 行：成交价不正确", line)
+			continue
+		}
 		mkt, err := s.ensureMarket(ctx, mktName, date, markets)
 		if err != nil {
 			res.fail("第 %d 行：%v", line, err)
 			continue
 		}
-		price, _ := model.ParseMoney(row.Price)
+
 		if _, err := s.AddMarketRecord(ctx, mkt.ID, MarketRecordInput{
 			ProductID: product.ID,
 			Kind:      kind,
@@ -475,16 +526,17 @@ func (s *Service) ensureSupplier(ctx context.Context, name string) (*int64, erro
 
 // ensureMarket 按名称找市集，没有就建一个当天的。
 func (s *Service) ensureMarket(ctx context.Context, name, date string, cache map[string]*model.Market) (*model.Market, error) {
-	if m, ok := cache[name]; ok {
+	key := name + "|" + date
+	if m, ok := cache[key]; ok {
 		return m, nil
 	}
-	list, err := s.Store.ListMarkets(ctx, store.MarketFilter{Keyword: name, Limit: 50})
+	list, err := s.Store.ListMarkets(ctx, store.MarketFilter{Keyword: name})
 	if err != nil {
 		return nil, err
 	}
 	for i := range list {
-		if strings.TrimSpace(list[i].Name) == name {
-			cache[name] = &list[i]
+		if strings.TrimSpace(list[i].Name) == name && list[i].StartDate <= date && date <= firstNonEmpty(list[i].EndDate, list[i].StartDate) {
+			cache[key] = &list[i]
 			return &list[i], nil
 		}
 	}
@@ -505,7 +557,7 @@ func (s *Service) ensureMarket(ctx context.Context, name, date string, cache map
 		return nil, UserErrf("创建市集「%s」失败", name)
 	}
 	_ = s.SetMarketStatus(ctx, id, model.MarketOngoing, nil)
-	cache[name] = m
+	cache[key] = m
 	return m, nil
 }
 
@@ -533,6 +585,8 @@ func normalizeOutboundKind(kind string) string {
 // manualReasonForKind 非市集出库对应的手工登记原因。
 func manualReasonForKind(kind string) string {
 	switch kind {
+	case model.RecordTasting:
+		return model.ReasonMarketTasting
 	case "transfer":
 		return model.ReasonTransferOut
 	case "adjust_out":
@@ -560,13 +614,16 @@ func normalizeImportDate(raw string) string {
 	if v == "" {
 		return ""
 	}
+	if len(v) > 10 && (v[10] == ' ' || v[10] == 'T') {
+		v = v[:10]
+	}
 	v = strings.ReplaceAll(v, "年", "-")
 	v = strings.ReplaceAll(v, "月", "-")
 	v = strings.ReplaceAll(v, "日", "")
 	v = strings.ReplaceAll(v, "/", "-")
 	v = strings.ReplaceAll(v, ".", "-")
 	parts := strings.Split(v, "-")
-	if len(parts) < 3 {
+	if len(parts) != 3 {
 		return ""
 	}
 	for i := range parts {
@@ -585,7 +642,11 @@ func normalizeImportDate(raw string) string {
 	if len(y) != 4 || len(m) != 2 || len(d) != 2 {
 		return ""
 	}
-	return y + "-" + m + "-" + d
+	date := y + "-" + m + "-" + d
+	if _, e := time.Parse("2006-01-02", date); e != nil {
+		return ""
+	}
+	return date
 }
 
 // supplierByName 按名称精确查找供应商（不存在返回 nil）。

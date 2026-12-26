@@ -784,3 +784,37 @@ func (s *Store) OfflineOrderNos(ctx context.Context, platform string) (map[strin
 	}
 	return out, rows.Err()
 }
+
+// EcOrderTotals 以筛选出的整张订单为单位，逐行读取金额，不受分页影响。
+type EcOrderTotals struct {
+	Revenue, Cost, Missing model.Money
+	Lines, MissingLines    int
+}
+
+func (s *Store) EcOrderTotals(ctx context.Context, f EcOrderFilter) (t EcOrderTotals, err error) {
+	where, args := f.where()
+	rows, err := s.db.QueryContext(ctx, `SELECT i.item_status,i.refund_status,i.paid_amount,i.refund_amount,i.qty,i.product_id,COALESCE(p.ec_cost,0)
+ FROM ec_orders o JOIN ec_order_items i ON i.order_id=o.id LEFT JOIN products p ON p.id=i.product_id`+where, args...)
+	if err != nil {
+		return t, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var it model.EcOrderItem
+		if err := rows.Scan(&it.ItemStatus, &it.RefundStatus, &it.PaidAmount, &it.RefundAmount, &it.Qty, &it.ProductID, &it.EcCost); err != nil {
+			return t, err
+		}
+		if !it.Counts() {
+			continue
+		}
+		t.Lines++
+		t.Revenue += it.NetPaid()
+		if it.Matched() && it.EcCost > 0 {
+			t.Cost += it.ItemCost()
+		} else {
+			t.Missing += it.NetPaid()
+			t.MissingLines++
+		}
+	}
+	return t, rows.Err()
+}

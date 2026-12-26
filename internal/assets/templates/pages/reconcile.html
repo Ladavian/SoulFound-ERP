@@ -25,7 +25,7 @@
     </div>
   </div>
   <div class="page-head__actions">
-    {{if eq .Platform "taobao"}}<a class="btn btn--primary" href="/ecommerce/reconcile?platform={{.Platform}}&import=1#import">
+    {{if .CanManage}}<a class="btn btn--primary" href="/ecommerce/reconcile?platform={{.Platform}}&import=1#import">
       {{template "icon" "upload"}}<span>导入平台账单</span></a>{{end}}
     <a class="btn" href="/ecommerce?platform={{.Platform}}">{{template "icon" "list"}}<span>订单列表</span></a>
     <a class="btn" href="{{.SettlementURL}}">{{template "icon" "cash"}}<span>结算单</span></a>
@@ -142,11 +142,11 @@
             <td class="num" data-label="账期 / 数量">{{periodLabel .Period}} · {{.Qty}}</td>
             <td class="num" data-label="货款">{{money .Amount}}</td>
             <td class="num span-2" data-label="操作">
-              <form method="post" action="{{$.SettleModeURL}}" class="inline">
+              {{if $.CanManage}}<form method="post" action="{{$.SettleModeURL}}" class="inline">
                 <input type="hidden" name="order_no" value="{{.OrderNo}}">
                 <input type="hidden" name="mode" value="platform">
                 <button class="btn btn--sm" type="submit">恢复平台结算</button>
-              </form>
+              </form>{{end}}
             </td>
           </tr>
           {{end}}
@@ -346,7 +346,7 @@
     </div>
     {{end}}
     <div class="tiny muted">
-      在下面的「导入平台账单」里选好平台，把账单文件传上来即可。
+      {{if .CanManage}}请在下方导入平台账单。{{else}}请联系管理员导入账单。{{end}}
       淘宝传「收入 + 支出」两个文件夹的 CSV；京东传月度账单 + 对账中心 + 订单明细。
     </div>
   </div>
@@ -354,7 +354,7 @@
 {{end}}
 
 {{/* 导入入口：默认收起，用 details 实现，不依赖 JS */}}
-<details class="hint-fold" id="import"{{if .OpenImport}} open{{end}}>
+{{if .CanManage}}<details class="hint-fold" id="import"{{if .OpenImport}} open{{end}}>
   <summary>
     {{template "icon" "upload"}}
     <span>导入平台账单</span>
@@ -384,5 +384,5 @@
       </button>
     </form>
   </div>
-</details>
+</details>{{end}}
 {{end}}

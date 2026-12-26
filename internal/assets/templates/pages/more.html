@@ -7,7 +7,7 @@
     <div class="page-head__meta"><span>{{.Settings.CompanyName}} · 进销存与市集利润</span></div>
   </div>
   <div class="page-head__actions">
-    <a class="btn btn--primary" href="/">{{template "icon" "dashboard"}}<span>回到看板</span></a>
+{{if .Perms.Has "dashboard.view"}}<a class="btn btn--primary" href="/">{{template "icon" "dashboard"}}<span>回到看板</span></a>{{end}}
   </div>
 </div>
 
@@ -125,6 +125,20 @@
   </div>
 </div>
 
+{{if .Perms.Has "report.view"}}
+<div class="card">
+  <div class="card__head"><div class="card__title">电商账单</div></div>
+  <div class="action-list">
+    {{range ecNav}}
+    <a class="action-item" href="{{.Href}}">
+      <span class="action-item__icon">{{template "icon" "cart"}}</span>
+      <span class="action-item__main"><span class="action-item__title">{{.Label}}</span></span>
+      {{template "icon" "chevron-right"}}
+    </a>
+    {{end}}
+  </div>
+</div>
+{{end}}
 {{if or (.Perms.Has "report.view") (.Perms.Has "inventory.view")}}
 <div class="card">
   <div class="card__head"><div class="card__title">报表</div></div>
@@ -194,6 +208,7 @@
       </a>
       {{end}}
       {{if .Perms.Has "setting.manage"}}
+      <a class="action-item" href="/import"><span class="action-item__icon">{{template "icon" "upload"}}</span><span class="action-item__title">数据导入</span></a>
       <a class="action-item" href="/settings">
         <span class="action-item__icon">{{template "icon" "settings"}}</span>
         <span class="action-item__main">

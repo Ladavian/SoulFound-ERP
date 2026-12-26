@@ -136,6 +136,7 @@
     var delay = Math.min(1000 * Math.pow(2, n), 15000);
     setState(target, 'saving', '网络中断，' + Math.round(delay / 1000) + ' 秒后自动重试…');
     window.setTimeout(function () {
+      if (!target.isConnected || target.dataset.retryCount !== String(n + 1)) return;
       if (!navigator.onLine) {
         scheduleRetry(target);
         return;
@@ -150,7 +151,8 @@
 
   document.addEventListener('htmx:responseError', function (e) {
     var elt = e.detail && e.detail.elt;
-    if (isRetryable(elt)) {
+    var status = e.detail && e.detail.xhr && e.detail.xhr.status;
+    if (isRetryable(elt) && status >= 500) {
       scheduleRetry(elt);
       return;
     }
@@ -210,13 +212,16 @@
   /* ------------------------------------------- 表单重复提交与按钮加载状态 */
   document.addEventListener('submit', function (e) {
     var form = e.target;
-    if (!form || form.dataset.submitted === '1') {
+    // HTMX 自行管理请求生命周期。禁用提交按钮会丢失按钮的 name/value。
+    if (e.defaultPrevented || !form || form.hasAttribute('hx-post') || form.method !== 'post') return;
+    if (form.dataset.submitted === '1') {
       if (form && form.dataset.submitted === '1') e.preventDefault();
       return;
     }
     form.dataset.submitted = '1';
-    var btn = form.querySelector('button[type="submit"]');
-    if (btn) {
+    var btn = e.submitter || form.querySelector('button[type="submit"]');
+    if (!btn || btn.name) window.setTimeout(function () { delete form.dataset.submitted; }, 6000);
+    if (btn && !btn.name) {
       btn.disabled = true;
       var original = btn.innerHTML;
       btn.innerHTML = '<span>处理中…</span>';

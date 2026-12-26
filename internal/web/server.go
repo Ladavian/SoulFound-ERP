@@ -305,24 +305,30 @@ func (s *Server) routes() {
 	m.HandleFunc("POST /logout", s.handleLogout)
 
 	// 首页
-	m.Handle("GET /{$}", s.guard(PermDashboardView, s.handleDashboard))
+	m.Handle("GET /{$}", s.guard("", func(w http.ResponseWriter, r *http.Request) {
+		if !canEdit(r, PermDashboardView) {
+			s.redirect(w, r, "/more")
+			return
+		}
+		s.handleDashboard(w, r)
+	}))
 
 	// 全部功能（底部导航「更多」，纯链接、不依赖 JS）
 	m.Handle("GET /more", s.guard("", s.handleMore))
 	// 电商平台账单：入口先占住（菜单里标"规划中"），功能后续接入
-	m.Handle("GET /ecommerce", s.guard("", s.handleEcommerce))
-	m.Handle("GET /ecommerce/orders/{id}", s.guard("", s.handleEcOrderDetail))
-	m.Handle("POST /ecommerce/bind", s.guard(PermProductManage, s.handleEcBind))
-	m.Handle("POST /ecommerce/bind-item", s.guard(PermProductManage, s.handleEcBindItem))
-	m.Handle("POST /ecommerce/unbind", s.guard(PermProductManage, s.handleEcUnbind))
-	m.Handle("POST /ecommerce/settle-mode", s.guard(PermProductManage, s.handleOrderSettleMode))
-	m.Handle("POST /import/ec-orders", s.guard(PermProductManage, s.handleImportEcOrders))
+	m.Handle("GET /ecommerce", s.guard(PermReportView, s.handleEcommerce))
+	m.Handle("GET /ecommerce/orders/{id}", s.guard(PermReportView, s.handleEcOrderDetail))
+	m.Handle("POST /ecommerce/bind", s.guardBillingEdit(s.handleEcBind))
+	m.Handle("POST /ecommerce/bind-item", s.guardBillingEdit(s.handleEcBindItem))
+	m.Handle("POST /ecommerce/unbind", s.guardBillingEdit(s.handleEcUnbind))
+	m.Handle("POST /ecommerce/settle-mode", s.guardBillingEdit(s.handleOrderSettleMode))
+	m.Handle("POST /import/ec-orders", s.guardBillingEdit(s.handleImportEcOrders))
 	m.Handle("GET /ecommerce/reconcile", s.guard(PermReportView, s.handleReconcile))
-	m.Handle("POST /ecommerce/reconcile/import", s.guard(PermProductManage, s.handleImportStatement))
+	m.Handle("POST /ecommerce/reconcile/import", s.guardBillingEdit(s.handleImportStatement))
 	m.Handle("GET /ecommerce/settlement", s.guard(PermReportView, s.handleSettlement))
-	m.Handle("GET /ecommerce/settlement/export", s.guard(PermReportView, s.handleSettlementExport))
+	m.Handle("GET /ecommerce/settlement/export", s.guardExport(PermReportView, s.handleSettlementExport))
 	m.Handle("GET /ecommerce/summary", s.guard(PermReportView, s.handleSummary))
-	m.Handle("GET /ecommerce/summary/export", s.guard(PermReportView, s.handleSummaryExport))
+	m.Handle("GET /ecommerce/summary/export", s.guardExport(PermReportView, s.handleSummaryExport))
 
 	// 产品
 	m.Handle("GET /products", s.guard(PermProductView, s.handleProductList))
@@ -381,7 +387,7 @@ func (s *Server) routes() {
 	m.Handle("POST /group-orders/{id}/edit", s.guard(PermGroupManage, s.handleGroupOrderSave))
 	m.Handle("POST /group-orders/{id}/status", s.guard(PermGroupManage, s.handleGroupOrderStatus))
 	m.Handle("POST /group-orders/{id}/delete", s.guard(PermGroupManage, s.handleGroupOrderDelete))
-	m.Handle("GET /export/group-orders.xlsx", s.guard(PermReportExport, s.handleExportGroupOrders))
+	m.Handle("GET /export/group-orders.xlsx", s.guardExport(PermGroupView, s.handleExportGroupOrders))
 
 	m.Handle("GET /markets", s.guard(PermMarketView, s.handleMarketList))
 	m.Handle("GET /markets/new", s.guard(PermMarketManage, s.handleMarketForm))
@@ -414,11 +420,11 @@ func (s *Server) routes() {
 	m.Handle("GET /reports/inventory", s.guard(PermInventoryView, s.handleReportInventory))
 
 	// 导出
-	m.Handle("GET /export/markets.xlsx", s.guard(PermReportExport, s.handleExportMarkets))
-	m.Handle("GET /export/products.xlsx", s.guard(PermReportExport, s.handleExportProducts))
-	m.Handle("GET /export/market.xlsx", s.guard(PermReportExport, s.handleExportMarketDetail))
-	m.Handle("GET /export/inventory.xlsx", s.guard(PermInventoryView, s.handleExportInventory))
-	m.Handle("GET /export/movements.csv", s.guard(PermInventoryView, s.handleExportMovements))
+	m.Handle("GET /export/markets.xlsx", s.guardExport(PermReportView, s.handleExportMarkets))
+	m.Handle("GET /export/products.xlsx", s.guardExport(PermReportView, s.handleExportProducts))
+	m.Handle("GET /export/market.xlsx", s.guardExport(PermReportView, s.handleExportMarketDetail))
+	m.Handle("GET /export/inventory.xlsx", s.guardExport(PermInventoryView, s.handleExportInventory))
+	m.Handle("GET /export/movements.csv", s.guardExport(PermInventoryView, s.handleExportMovements))
 
 	// 用户与设置
 	m.Handle("GET /users", s.guard(PermUserManage, s.handleUserList))
@@ -513,4 +519,22 @@ func (s *Server) handleServiceWorker(w http.ResponseWriter, r *http.Request) {
 func noCache(w http.ResponseWriter) {
 	w.Header().Set("Cache-Control", "no-cache, must-revalidate")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
+}
+
+func (s *Server) guardExport(view string, h http.HandlerFunc) http.Handler {
+	return s.guardBoth(view, PermReportExport, h)
+}
+
+func (s *Server) guardBillingEdit(h http.HandlerFunc) http.Handler {
+	return s.guardBoth(PermReportView, PermProductManage, h)
+}
+
+func (s *Server) guardBoth(view, action string, h http.HandlerFunc) http.Handler {
+	return s.guard(view, func(w http.ResponseWriter, r *http.Request) {
+		if !canEdit(r, action) {
+			s.forbidden(w, r, action)
+			return
+		}
+		h(w, r)
+	})
 }

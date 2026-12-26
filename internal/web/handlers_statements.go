@@ -80,10 +80,7 @@ func stmtItemsFromSheet(sh importSheet, kind string) (period string, items []mod
 	direction := model.StmtDirection(kind)
 	for _, row := range sh.Rows {
 		rawPeriod := strings.TrimSpace(sh.cell(row, "账期"))
-		p := rawPeriod
-		if len(p) > 6 {
-			p = p[:6] // 账期有时带日期，如 20260801
-		}
+		p := periodFromTime(rawPeriod)
 		if period == "" && len(p) == 6 {
 			period = p
 		}
@@ -929,7 +926,7 @@ func (s *Server) saveStatementGroupsSource(r *http.Request, platform, period, so
 			label, model.PeriodLabel(p), model.StmtKindLabel(k), st.Amount, len(list)))
 		// 对账中心与月度账单都有的费用项，按订单号比一遍，防止有错
 		if source == model.StmtSourceReconcile {
-			if checks, err := s.svc.CompareStatement(r.Context(), platform, period, k, source, list); err == nil && len(checks) > 0 {
+			if checks, err := s.svc.CompareStatement(r.Context(), platform, p, k, source, list); err == nil && len(checks) > 0 {
 				var same, diff, onlyP, onlyO int
 				for _, c := range checks {
 					switch c.Status {

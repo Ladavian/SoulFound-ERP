@@ -90,8 +90,8 @@ type PermissionGroup struct {
 var PermissionGroups = []PermissionGroup{
 	{Label: "看板与报表", Items: []PermissionItem{
 		{PermDashboardView, "查看首页看板", "库存、本月市集、待办等概览"},
-		{PermReportView, "查看报表", "市集利润、产品销售、库存报表（含成本与利润）"},
-		{PermReportExport, "导出报表", "导出 Excel 文件"},
+		{PermReportView, "查看报表", "电商账单、市集利润、产品销售（含成本与利润）"},
+		{PermReportExport, "导出报表", "导出有查看权限的 Excel 和 CSV 报表"},
 	}},
 	{Label: "产品档案", Items: []PermissionItem{
 		{PermProductView, "查看产品", "产品列表与详情"},

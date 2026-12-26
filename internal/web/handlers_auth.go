@@ -45,6 +45,9 @@ func (s *Server) handleLoginSubmit(w http.ResponseWriter, r *http.Request) {
 		SameSite: http.SameSiteLaxMode,
 		Secure:   s.cfg.CookieSecure,
 	})
+	if next == "/" && !permsForUser(user).Has(PermDashboardView) {
+		next = "/more"
+	}
 	s.ok(w, r, next, "欢迎回来，"+user.DisplayName())
 }
 

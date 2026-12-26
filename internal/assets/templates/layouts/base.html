@@ -42,7 +42,7 @@
           每个分组职责单一，之后加电商账单也只需往"销售与对账"里加条目。 */}}
       <div class="nav-group">
         <div class="nav-group__title">经营概览</div>
-        {{template "nav_item" (dict "Href" "/" "Icon" "dashboard" "Label" "经营看板" "Page" .Nav "Key" "dashboard")}}
+{{if .Perms.Has "dashboard.view"}}{{template "nav_item" (dict "Href" "/" "Icon" "dashboard" "Label" "经营看板" "Page" .Nav "Key" "dashboard")}}{{end}}
       </div>
 
       <div class="nav-group">
@@ -51,10 +51,11 @@
         {{if .Perms.Has "grouporder.view"}}{{template "nav_item" (dict "Href" "/group-orders" "Icon" "clipboard" "Label" "线下团单" "Page" .Nav "Key" "group-orders")}}{{end}}
         {{/* 电商账单：一级菜单，订单/账单/结算/总表 都在它下面。
              进入任一子页时自动展开，避免当前页被折叠藏起来。 */}}
+        {{if .Perms.Has "report.view"}}
         {{$ecOpen := or (eq .Nav "ecommerce") (or (eq .Nav "reconcile") (or (eq .Nav "settlement") (eq .Nav "summary")))}}
         {{template "nav_parent" (dict
             "Label" "电商账单" "Icon" "cart" "Page" .Nav "Open" $ecOpen
-            "Children" (ecNav))}}
+            "Children" (ecNav))}}{{end}}
       </div>
 
       <div class="nav-group">
@@ -83,7 +84,7 @@
       <div class="nav-group">
         <div class="nav-group__title">系统</div>
         {{if .Perms.Has "user.manage"}}{{template "nav_item" (dict "Href" "/users" "Icon" "user" "Label" "用户管理" "Page" .Nav "Key" "users")}}{{end}}
-        {{if .Perms.Has "setting.manage"}}{{template "nav_item" (dict "Href" "/settings" "Icon" "settings" "Label" "系统设置" "Page" .Nav "Key" "settings")}}{{end}}
+        {{if .Perms.Has "setting.manage"}}{{template "nav_item" (dict "Href" "/import" "Icon" "upload" "Label" "数据导入" "Page" .Nav "Key" "import")}}{{template "nav_item" (dict "Href" "/settings" "Icon" "settings" "Label" "系统设置" "Page" .Nav "Key" "settings")}}{{end}}
         {{if .Perms.Has "user.manage"}}{{template "nav_item" (dict "Href" "/logs" "Icon" "log" "Label" "操作日志" "Page" .Nav "Key" "logs")}}{{end}}
       </div>
       {{end}}
@@ -130,7 +131,7 @@
 
       <div class="offline-banner" id="offline-banner">
         <span>{{template "icon" "wifi-off"}}</span>
-        <span><strong>当前网络不可用。</strong>已保存的操作会保留在手机上，恢复网络后请确认数据是否已同步。</span>
+        <span><strong>当前网络不可用。</strong>提交可能未完成，联网后请先核对记录，再决定是否重试。</span>
       </div>
 
       {{template "flash" .}}
@@ -139,7 +140,7 @@
     </main>
 
     <nav class="bottom-nav">
-      {{template "bottom_item" (dict "Href" "/" "Icon" "dashboard" "Label" "看板" "Page" .Nav "Key" "dashboard")}}
+{{if .Perms.Has "dashboard.view"}}{{template "bottom_item" (dict "Href" "/" "Icon" "dashboard" "Label" "看板" "Page" .Nav "Key" "dashboard")}}{{end}}
       {{if .Perms.Has "market.view"}}{{template "bottom_item" (dict "Href" "/markets" "Icon" "market" "Label" "市集" "Page" .Nav "Key" "markets")}}{{end}}
       {{if .Perms.Has "purchase.view"}}{{template "bottom_item" (dict "Href" "/purchases" "Icon" "truck" "Label" "采购" "Page" .Nav "Key" "purchases")}}{{end}}
       {{if .Perms.Has "inventory.view"}}{{template "bottom_item" (dict "Href" "/inventory" "Icon" "box" "Label" "库存" "Page" .Nav "Key" "inventory")}}{{end}}

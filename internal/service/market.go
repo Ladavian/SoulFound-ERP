@@ -702,20 +702,6 @@ func (s *Service) SettleMarket(ctx context.Context, marketID int64, user *model.
 	if m.IsSettled() {
 		return UserErrf("该市集已经结算过了")
 	}
-	if len(m.Items) == 0 {
-		return UserErrf("请先添加产品并填写试饮/销售数量，然后再结算")
-	}
-	active := false
-	for _, it := range m.Items {
-		if it.OutQty() != 0 {
-			active = true
-			break
-		}
-	}
-	if !active {
-		return UserErrf("所有产品的数量都是 0，没有需要扣减的库存")
-	}
-
 	cfg, err := s.Store.Settings(ctx)
 	if err != nil {
 		return err
@@ -741,6 +727,29 @@ func (s *Service) SettleMarket(ctx context.Context, marketID int64, user *model.
 		}
 		if st == model.MarketSettled {
 			return UserErrf("该市集已经结算过了，请刷新页面")
+		}
+
+		// 结算必须读取拿到写锁后的流水，防止漏掉另一台收银设备刚提交的扫码。
+		m.Items, err = s.Store.MarketItemsTx(ctx, tx, marketID)
+		if err != nil {
+			return err
+		}
+		m.Expenses, err = s.Store.MarketExpensesTx(ctx, tx, marketID)
+		if err != nil {
+			return err
+		}
+		if len(m.Items) == 0 {
+			return UserErrf("请先添加产品并填写试饮/销售数量，然后再结算")
+		}
+		active := false
+		for _, it := range m.Items {
+			if it.OutQty() != 0 {
+				active = true
+				break
+			}
+		}
+		if !active {
+			return UserErrf("所有产品的数量都是 0，没有需要扣减的库存")
 		}
 
 		poster := s.NewPoster(ctx, tx, cfg.AllowNegative)
@@ -813,7 +822,11 @@ func (s *Service) SettleMarket(ctx context.Context, marketID int64, user *model.
 			}
 		}
 
-		totals := model.ComputeTotals(items, m.Expenses, m.Records)
+		records, err := s.Store.MarketRecordsTx(ctx, tx, marketID)
+		if err != nil {
+			return err
+		}
+		totals := model.ComputeTotals(items, m.Expenses, records)
 		if err := s.Store.MarkMarketSettled(ctx, tx, marketID, store.Now(), userID, totals); err != nil {
 			return err
 		}

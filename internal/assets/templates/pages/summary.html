@@ -10,7 +10,7 @@
     </div>
   </div>
   <div class="page-head__actions">
-    {{if $rep.Items}}
+    {{if and $rep.Items (.Perms.Has "report.export")}}
     <a class="btn btn--primary" href="{{.ExportURL}}">
       {{template "icon" "download"}}<span>导出总对账单</span>
     </a>
@@ -110,7 +110,7 @@
     line-height: 1.25;
   }
   .summary-period-dialog h2:focus { outline: none; }
-  [data-period-form] { display: grid; gap: .8rem; }
+  [data-period-form] { display: grid; gap: .8rem; grid-template-columns: minmax(0, 1fr); min-width: 0; }
   .summary-period-dialog [data-period-form] {
     grid-template-rows: minmax(0, 1fr) auto;
     gap: 0;
@@ -135,14 +135,14 @@
     min-width: 0;
     font-size: .875rem;
   }
-  .summary-period-range .select { width: 100%; box-sizing: border-box; }
+  .summary-period-range .select { min-width: 0; width: 100%; box-sizing: border-box; }
   .summary-period-shortcuts {
     display: flex;
     flex-wrap: wrap;
     gap: .4rem;
   }
   .summary-period-range .select,
-  .summary-period-shortcuts .btn { min-height: 2.5rem; }
+  .summary-period-shortcuts .btn { min-height: 44px; height: 44px; }
   .summary-period-dialog .summary-period-footer {
     border-top: 1px solid var(--line, #8884);
     padding: .75rem var(--period-right) calc(.75rem + env(safe-area-inset-bottom, 0px)) var(--period-left);
@@ -150,13 +150,15 @@
   @media (max-width: 560px) {
     .summary-period-dialog { width: 100%; --period-gutter: .875rem; }
     .summary-period-range, .summary-period-shortcuts { flex: 1 1 100%; }
-    .summary-period-shortcuts .btn { white-space: normal; }
+    .summary-period-shortcuts { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
+    .summary-period-shortcuts .btn { white-space: normal; height: auto; }
+    .summary-period-shortcuts [data-period-add] { grid-column: 1 / -1; }
     .summary-period-dialog .summary-period-footer .btn { flex: 1; }
   }
   [data-period-options] { display: grid; gap: .55rem; }
   .summary-period-group { border: 1px solid var(--border, #8886); border-radius: .5rem; padding: .55rem .75rem; }
   .summary-period-group summary { cursor: pointer; font-weight: 600; }
-  .summary-period-row { display: flex; align-items: center; justify-content: space-between; gap: .75rem; padding: .45rem 0; }
+  .summary-period-row { min-width: 0; min-height: 44px; overflow-wrap: anywhere; display: flex; align-items: center; justify-content: space-between; gap: .75rem; padding: .45rem 0; }
   [data-period-review] { padding: .55rem 0; }
   [data-period-preview] { margin-top: .5rem; }
 </style>
