@@ -176,6 +176,7 @@ func TestAllPagesRender(t *testing.T) {
 		markers []string
 	}
 	cases := []pageCase{
+		{"/markets/" + strconv.FormatInt(markets[0].ID, 10) + "/pos", []string{"pos-panel"}},
 		{"/", []string{"经营看板", "库存总值", "快捷操作"}},
 		{"/products", []string{"产品档案", products[0].SKU}},
 		{"/products/new", []string{"产品档案", "产品编码", "建议售价"}},
@@ -210,6 +211,7 @@ func TestAllPagesRender(t *testing.T) {
 
 	for _, c := range cases {
 		code, body := get(t, h, c.path, cookie)
+		checkControls(t, c.path, body)
 		if code != http.StatusOK {
 			t.Errorf("GET %s 返回 %d，期望 200；响应片段：%s", c.path, code, firstChars(body, 500))
 			continue

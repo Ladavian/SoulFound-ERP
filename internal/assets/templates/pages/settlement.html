@@ -6,7 +6,7 @@
   <div>
     <h1 class="page-head__title">结算单</h1>
     <div class="page-head__sub">
-      {{.PlatformLabel}}{{if .Period}} · 账期 {{.PeriodLabel}}{{end}}
+      {{.PlatformLabel}}{{if and .Period (.Perms.Has "report.export")}} · 账期 {{.PeriodLabel}}{{end}}
       · 向平台/上游结算应得利润
     </div>
   </div>

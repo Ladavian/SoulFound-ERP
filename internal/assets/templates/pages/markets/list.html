@@ -76,7 +76,7 @@
   <div class="card__head">
     <div class="card__title">共 {{.Count}} 场市集<span class="card__sub">{{if .ShowCost}}净利润 = 销售额 − 售出成本 − 试饮成本 − 赠送损耗 − 活动费用{{else}}按试饮、销售与费用汇总每场活动{{end}}</span></div>
     <div class="card__actions">
-      {{if .Perms.Has "report.export"}}<a class="btn btn--sm" href="/export/markets.xlsx?from={{.From}}&amp;to={{.To}}&amp;status={{.Status}}&amp;q={{.Keyword}}">{{template "icon" "download"}}<span>导出 Excel</span></a>{{end}}
+{{if .Perms.Has "report.view"}}{{if .Perms.Has "report.export"}}<a class="btn btn--sm" href="/export/markets.xlsx?from={{.From}}&amp;to={{.To}}&amp;status={{.Status}}&amp;q={{.Keyword}}">{{template "icon" "download"}}<span>导出 Excel</span></a>{{end}}{{end}}
       {{if .CanManage}}<a class="btn btn--sm btn--primary" href="/markets/new">{{template "icon" "plus"}}<span>新建市集</span></a>{{end}}
     </div>
   </div>

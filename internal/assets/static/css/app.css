@@ -2238,3 +2238,68 @@ tr:nth-child(3) .rank-badge { background: var(--ice-100); border-color: var(--ic
   align-items: center;
   gap: 8px;
 }
+
+/* 收银台的镜头选择始终位于取景框上方。 */
+.scan-modal {
+  padding: max(12px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right))
+           max(12px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
+  height: 100vh;
+  height: 100dvh;
+  box-sizing: border-box;
+}
+.scan-modal__box { min-width: 0; max-height: 100%; overscroll-behavior: contain; }
+.scan-modal__actions { flex-wrap: wrap; margin: 0 0 10px; }
+.scan-modal__actions select { flex: 1 1 160px; min-width: 0; font-size: 16px; }
+.scan-modal__actions input { width: 100%; }
+.scan-modal__actions [hidden], #scan-progress[hidden] { display: none; }
+.scan-modal__stage { max-height: 44dvh; margin: auto; }
+.scan-modal__row input { min-width: 0; font-size: 16px; }
+#scan-progress, [data-scan-result] { scroll-margin-block: 90px; overflow-wrap: anywhere; }
+#scan-progress { padding: 12px; color: var(--warn); background: var(--surface); }
+
+/* 长商品名、金额与文件名不应扩大筛选面板。 */
+.billing-filter, .billing-filter__fields > *, .billing-filter > *,
+.grid--sidebar > *, .bind-row > *, .bind-item > *, .import-form > * {
+  min-width: 0;
+}
+.billing-filter { grid-template-columns: minmax(0, 1fr); }
+.bind-row, .import-form {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 14px 0;
+  border-bottom: 1px solid var(--line);
+}
+.bind-row__info, .import-form .field { flex: 1 1 15rem; overflow-wrap: anywhere; }
+.bind-row__pick {
+  flex: 1 1 18rem;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+}
+.bind-row__pick .select, .import-form .input { min-width: 0; max-width: 100%; }
+.bind-item { flex-wrap: wrap; overflow-wrap: anywhere; }
+.sticky-bar__actions { flex-wrap: wrap; max-width: 100%; }
+@media screen and (min-width: 901px) {
+  .sticky-bar { bottom: 12px; }
+}
+@media screen and (max-width: 900px) {
+  .grid--2, .grid--3 { grid-template-columns: minmax(0, 1fr); }
+  .topbar, .content, .bottom-nav {
+    padding-left: max(14px, env(safe-area-inset-left, 0px));
+    padding-right: max(14px, env(safe-area-inset-right, 0px));
+  }
+  .page-head__actions .btn, .billing-filter__actions .btn, .sticky-bar__actions .btn {
+    flex: 1 1 auto;
+    min-width: 0;
+    max-width: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  html { scroll-padding-block: calc(var(--topbar-h) + var(--safe-t) + 12px) calc(var(--bottomnav-h) + var(--safe-b) + 16px); }
+}
+@media screen and (max-width: 560px) {
+  .import-form .btn { width: 100%; }
+  .billing-filter .pick { min-height: 40px; display: inline-flex; align-items: center; }
+}

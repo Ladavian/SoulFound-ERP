@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"math/big"
 	"net/http"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -38,7 +40,13 @@ func (s importSheet) cell(row []string, aliases ...string) string {
 		for i, h := range s.Headers {
 			if normalizeHeader(h) == key {
 				if i < len(row) {
-					return cleanCell(row[i])
+					v := cleanCell(row[i])
+					if strings.HasSuffix(key, "时间") || strings.HasSuffix(key, "日期") || key == "账期" {
+						if d, ok := excelSerialToTime(v); ok {
+							return d
+						}
+					}
+					return v
 				}
 				return ""
 			}
@@ -58,6 +66,8 @@ func normalizeHeader(s string) string {
 	return strings.ToLower(v)
 }
 
+var scientificCell = regexp.MustCompile(`^[+-]?([0-9]+[.]?[0-9]*|[.][0-9]+)[eE][+-]?[0-9]{1,2}$`)
+
 // cleanCell 清洗单元格：去掉首尾空白与全角空格。
 func cleanCell(s string) string {
 	v := strings.TrimSpace(s)
@@ -68,16 +78,14 @@ func cleanCell(s string) string {
 	if strings.HasPrefix(v, `="`) && strings.HasSuffix(v, `"`) && len(v) > 2 {
 		v = strings.TrimSpace(v[2 : len(v)-1])
 	}
-	// Excel 会把长条码读成 8.32136E+11，这里还原成整数串
-	if strings.ContainsAny(v, "eE") && strings.ContainsAny(v, "0123456789") {
-		if f, err := strconv.ParseFloat(v, 64); err == nil && f > 0 {
-			v = strconv.FormatFloat(f, 'f', -1, 64)
+	// 避免用 float64 中转长订单号。只展开有限长度的十进制科学计数法。
+	if len(v) <= 80 && strings.ContainsAny(v, "eE") && scientificCell.MatchString(v) {
+		if n, ok := new(big.Rat).SetString(v); ok {
+			if n.IsInt() {
+				return n.Num().String()
+			}
+			return strings.TrimRight(strings.TrimRight(n.FloatString(180), "0"), ".")
 		}
-	}
-	// 用原始值读 Excel 后，日期会变成序列号（如 46304.6574074），
-	// 这里转回 "2026-10-14 15:46:40"。
-	if d, ok := excelSerialToTime(v); ok {
-		return d
 	}
 	return v
 }
@@ -91,12 +99,12 @@ func excelSerialToTime(v string) (string, bool) {
 		return "", false
 	}
 	f, err := strconv.ParseFloat(v, 64)
-	if err != nil || f < 30000 || f > 80000 {
+	if err != nil || math.IsNaN(f) || f < 30000 || f > 80000 {
 		return "", false
 	}
 	// Excel 的日期原点（1900 系统的历史 bug 使 1899-12-30 为第 0 天）
 	base := time.Date(1899, 12, 30, 0, 0, 0, 0, time.UTC)
-	secs := int64((f - math.Floor(f)) * 86400)
+	secs := int64(math.Round((f - math.Floor(f)) * 86400))
 	ts := base.AddDate(0, 0, int(math.Floor(f))).Add(time.Duration(secs) * time.Second)
 	// 序列号都是纯日期或日期时间，按时间格式化
 	return ts.Format("2006-01-02 15:04:05"), true
@@ -160,7 +168,7 @@ func readXlsxSheets(file io.Reader) ([]importSheet, error) {
 		// RawCellValue：直接取单元格里存的原始字符串。
 		// 微信小店的订单号有 19 位，按浮点读会被四舍五入
 		// （373983898797674368 变成 …3680）。
-		// 代价是日期会读成序列号，在 cleanCell 里再转回日期。
+		// 代价是日期会读成序列号，仅对日期列转换。
 		rows, err := f.GetRows(name, excelize.Options{RawCellValue: true})
 		if err != nil {
 			continue
@@ -412,16 +420,18 @@ func (s *Server) handleImportPurchases(w http.ResponseWriter, r *http.Request) {
 	rows := make([]service.PurchaseImportRow, 0, len(sh.Rows))
 	for _, row := range sh.Rows {
 		rows = append(rows, service.PurchaseImportRow{
-			Date:      sh.cell(row, "日期", "进货日期", "下单日期", "采购日期"),
-			Supplier:  sh.cell(row, "供应商"),
-			SKU:       sh.cell(row, "产品编码", "货品编码", "编码", "SKU", "条形码"),
-			Product:   sh.cell(row, "产品名称", "货品名称", "下单商品", "产品", "品名", "货品简称", "简称"),
-			Qty:       sh.cell(row, "数量", "进货数量"),
-			UnitPrice: sh.cell(row, "单价", "进货单价", "成本价", "单位成本"),
-			Note:      sh.cell(row, "备注"),
+			Date:        sh.cell(row, "日期", "进货日期", "下单日期", "采购日期"),
+			Supplier:    sh.cell(row, "供应商"),
+			SKU:         sh.cell(row, "产品编码", "货品编码", "编码", "SKU", "条形码"),
+			Product:     sh.cell(row, "产品名称", "货品名称", "下单商品", "产品", "品名", "货品简称", "简称"),
+			Qty:         sh.cell(row, "数量", "进货数量"),
+			UnitPrice:   sh.cell(row, "单价", "进货单价", "成本价", "单位成本"),
+			ShippingFee: sh.cell(row, "运费", "运输费", "运费(元)"),
+			TariffFee:   sh.cell(row, "关税", "关税(元)"),
+			Note:        sh.cell(row, "备注"),
 		})
 	}
-	res, err := s.svc.ImportPurchases(r.Context(), rows, userFrom(r))
+	res, err := importBatch(r, s.svc, "Purchases", rows, s.svc.ImportPurchases)
 	if err != nil {
 		s.fail(w, r, "/import", err)
 		return
@@ -448,7 +458,7 @@ func (s *Server) handleImportOutbound(w http.ResponseWriter, r *http.Request) {
 			Note:    sh.cell(row, "备注"),
 		})
 	}
-	res, err := s.svc.ImportOutbound(r.Context(), rows, userFrom(r))
+	res, err := importBatch(r, s.svc, "Outbound", rows, s.svc.ImportOutbound)
 	if err != nil {
 		s.fail(w, r, "/import", err)
 		return
@@ -474,7 +484,7 @@ func (s *Server) importDone(w http.ResponseWriter, r *http.Request, label string
 			label, res.Total, res.Created, res.Updated, res.Skipped)}}
 	} else {
 		page["Flash"] = []Flash{{Level: "error", Text: fmt.Sprintf(
-			"%s导入完成，但有 %d 行没能导入，请看下面的说明", label, res.Skipped)}}
+			"%s导入有提示，请核对下方记录后再操作", label)}}
 	}
 	if err := s.rnd.Render(w, "import", page); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)

@@ -52,10 +52,14 @@ jobs:
       - name: 静态检查
         run: go vet ./...
 
+      - name: 扫码脚本回归测试
+        run: node --test scripts/scan.test.cjs
+
       - name: 运行测试
         run: |
           echo "包含：金额与数量精度、移动加权平均成本、采购到岸成本分摊、"
           echo "市集结算与撤销、库存不足拦截、页面渲染、权限隔离、导出文件校验。"
+          set -o pipefail
           go test -timeout 300s -v ./... 2>&1 | tail -60
 
   # ---------------------------------------------------------------- 多架构镜像

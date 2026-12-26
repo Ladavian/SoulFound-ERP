@@ -66,7 +66,7 @@ func jdStatementRows(sh importSheet) (period string, source string, items []mode
 		}
 		// 账期：月度账单有「账单日期」，对账中心没有，
 		// 退回到「结算时间」按年月取（2026-09-14 12:07 → 202609）。
-		p := strings.TrimSpace(sh.cell(row, "账单日期", "账期"))
+		p := periodFromTime(sh.cell(row, "账单日期", "账期"))
 		if p == "" {
 			p = periodFromTime(sh.cell(row, "结算时间", "费用结算时间", "完成时间"))
 		}
@@ -142,21 +142,27 @@ func periodFromTime(raw string) string {
 	if v == "" {
 		return ""
 	}
-	// 只收数字、跳过 - / : 空格等分隔符，凑够 6 位（YYYYMM）就停。
-	// 之前写成"遇到非数字且已有 4 位就 break"，
-	// 结果 2026-09-14 只取到 2026（4 位），账期成了空。
-	digits := make([]rune, 0, 8)
-	for _, r := range v {
-		if r >= '0' && r <= '9' {
-			digits = append(digits, r)
-			if len(digits) >= 6 {
-				break
-			}
-		}
+	// 不足两位的月份必须补零，不能把日期的首位拼进月份。
+	parts := strings.FieldsFunc(v, func(r rune) bool { return r < '0' || r > '9' })
+	if len(parts) == 0 {
+		return ""
 	}
-	d := string(digits)
-	if len(d) >= 6 {
-		return d[:6]
+	if len(parts[0]) >= 6 {
+		return validMonth(parts[0][:6])
 	}
-	return ""
+	if len(parts) < 2 || len(parts[0]) != 4 {
+		return ""
+	}
+	m := parts[1]
+	if len(m) == 1 {
+		m = "0" + m
+	}
+	return validMonth(parts[0] + m)
+}
+
+func validMonth(v string) string {
+	if len(v) != 6 || v[4:] < "01" || v[4:] > "12" {
+		return ""
+	}
+	return v
 }

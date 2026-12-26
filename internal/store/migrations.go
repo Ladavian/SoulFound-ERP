@@ -512,4 +512,16 @@ var migrations = []string{
 	migrationV19,
 	migrationV20,
 	migrationV21,
+	// 只保存批次摘要，避免存储原始文件。
+	`CREATE TABLE IF NOT EXISTS stock_import_batches (
+ fingerprint TEXT PRIMARY KEY,
+ state TEXT NOT NULL,
+ started_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+ );`,
+	`CREATE TABLE IF NOT EXISTS market_scan_receipts (
+ market_id INTEGER NOT NULL REFERENCES markets(id) ON DELETE CASCADE,
+ request_id TEXT NOT NULL,
+ record_id INTEGER NOT NULL,
+ PRIMARY KEY(market_id,request_id)
+ );`,
 }

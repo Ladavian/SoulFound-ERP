@@ -140,7 +140,11 @@ func (s *Store) MarketByID(ctx context.Context, id int64) (*model.Market, error)
 
 // MarketItems 查询市集明细行（关联产品，带当前售价/成本/库存）。
 func (s *Store) MarketItems(ctx context.Context, marketID int64) ([]model.MarketItem, error) {
-	rows, err := s.db.QueryContext(ctx,
+	return s.MarketItemsTx(ctx, s.db, marketID)
+}
+
+func (s *Store) MarketItemsTx(ctx context.Context, tx DBTX, marketID int64) ([]model.MarketItem, error) {
+	rows, err := tx.QueryContext(ctx,
 		`SELECT mi.id, mi.market_id, mi.product_id, p.name, p.sku, p.category,
 		        mi.carried_qty, mi.tasting_qty, mi.sold_qty, mi.gift_qty, mi.loss_qty,
 		        mi.unit_price, mi.discount_amt, mi.unit_cost, mi.note, mi.sort_order,
@@ -207,7 +211,11 @@ func (s *Store) attachMarketItems(ctx context.Context, list []model.Market) erro
 
 // MarketExpenses 查询市集费用。
 func (s *Store) MarketExpenses(ctx context.Context, marketID int64) ([]model.MarketExpense, error) {
-	rows, err := s.db.QueryContext(ctx,
+	return s.MarketExpensesTx(ctx, s.db, marketID)
+}
+
+func (s *Store) MarketExpensesTx(ctx context.Context, tx DBTX, marketID int64) ([]model.MarketExpense, error) {
+	rows, err := tx.QueryContext(ctx,
 		`SELECT id, market_id, category, amount, calc, rate, note FROM market_expenses
 		 WHERE market_id = ? ORDER BY id`, marketID)
 	if err != nil {

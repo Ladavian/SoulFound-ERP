@@ -36,14 +36,17 @@ func (s *Server) handleEcommerce(w http.ResponseWriter, r *http.Request) {
 		Months:    selMonths,
 		Limit:     ecPageSize,
 	}
-	f := base
-	f.Offset = (pageNo - 1) * ecPageSize
-	orders, err := s.svc.Store.ListEcOrders(ctx, f)
+	total, err := s.svc.Store.CountEcOrders(ctx, base)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	total, err := s.svc.Store.CountEcOrders(ctx, base)
+	if pageNo > 1 && pageNo > (total+ecPageSize-1)/ecPageSize {
+		pageNo = max(1, (total+ecPageSize-1)/ecPageSize)
+	}
+	f := base
+	f.Offset = (pageNo - 1) * ecPageSize
+	orders, err := s.svc.Store.ListEcOrders(ctx, f)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -74,33 +77,20 @@ func (s *Server) handleEcommerce(w http.ResponseWriter, r *http.Request) {
 	}
 	sort.Slice(flat, func(i, j int) bool { return flat[i].ID < flat[j].ID })
 
-	// 这一页是「订单列表」，所以金额按订单算：
-	// 实收 = 各行实付（扣退款）之和，成本 = 各行 数量 × 电商成本。
-	// 成本必须逐行累加一次——之前按账单行算，一张订单有货款/服务费/
-	// 礼金/淘金币好几行账单，成本被重复算了五六遍，净利显示成 -9685。
-	var revenue, cost, missing model.Money
-	var lines int
-	for _, o := range orders {
-		for _, it := range o.Items {
-			if !it.Counts() {
-				continue
-			}
-			lines++
-			revenue += it.NetPaid()
-			if it.Matched() && it.EcCost > 0 {
-				cost += model.MulQty(it.Qty, it.EcCost)
-			} else {
-				missing += it.NetPaid()
-			}
-		}
+	totals, err := s.svc.Store.EcOrderTotals(ctx, base)
+	if err != nil {
+		http.Error(w, err.Error(), 500)
+		return
 	}
-
+	revenue, cost, missing, lines := totals.Revenue, totals.Cost, totals.Missing, totals.Lines
 	noCache(w)
 	page := s.newPage(r, "电商平台账单", "ecommerce")
 	page["Platform"] = platform
 	page["PlatformLabel"] = model.EcPlatformLabel(platform)
 	page["PlatformOptions"] = model.EcPlatformOptions()
 	page["Orders"] = orders
+	page["MissingLines"] = totals.MissingLines
+	page["ReturnURL"] = r.URL.RequestURI()
 	page["Total"] = total
 	page["Page"] = pageNo
 	page["PageSize"] = ecPageSize
@@ -180,6 +170,10 @@ func (s *Server) handleEcOrderDetail(w http.ResponseWriter, r *http.Request) {
 	noCache(w)
 	page := s.newPage(r, "订单详情", "ecommerce")
 	page["Order"] = order
+	page["BackURL"] = "/ecommerce?platform=" + url.QueryEscape(order.Platform)
+	if u, e := url.Parse(r.URL.Query().Get("back")); e == nil && !u.IsAbs() && u.Host == "" && u.Path == "/ecommerce" {
+		page["BackURL"] = "/ecommerce?" + u.Query().Encode()
+	}
 	page["PlatformLabel"] = model.EcPlatformLabel(order.Platform)
 	page["Products"] = products
 	if err := s.rnd.Render(w, "ecommerce_order", page); err != nil {
