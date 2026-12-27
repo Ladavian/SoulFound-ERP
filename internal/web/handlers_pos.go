@@ -20,6 +20,7 @@ func oneBottle() model.Qty { return model.MustQty("1") }
 // Item 可能为空：市集现场不必提前"上架"，任何在售产品都能直接记账，
 // 记完会自动补进本场明细。Item 非空表示这场提前计划过（填了带去数量或售价）。
 type posTile struct {
+	Profit   *model.MarketProductProfit
 	Product  *model.Product
 	Item     *model.MarketItem
 	Out      model.Qty // 已出库（销售+试饮+赠送+损耗）
@@ -52,9 +53,12 @@ func (s *Server) posPanelData(r *http.Request, marketID int64, view map[string]a
 		byProduct[line.ProductID] = line
 	}
 	// 本场明细：用于标记"本场"与计算超量提示
+	profits := m.ProductProfits()
+	profitOf := map[int64]*model.MarketProductProfit{}
 	itemOf := map[int64]*model.MarketItem{}
 	for i := range m.Items {
 		itemOf[m.Items[i].ProductID] = &m.Items[i]
+		profitOf[m.Items[i].ProductID] = &profits.Rows[i]
 	}
 
 	// 列出全部在用产品：现场不必提前上架，扫到/点到谁就记谁。
@@ -73,6 +77,7 @@ func (s *Server) posPanelData(r *http.Request, marketID int64, view map[string]a
 		line := byProduct[product.ID]
 		out := line.SoldQty + line.TastingQty + line.GiftQty + line.LossQty
 		tile := posTile{
+			Profit:   profitOf[product.ID],
 			Product:  &product,
 			Item:     it,
 			Out:      out,
@@ -182,14 +187,17 @@ func (s *Server) handleAddRecord(w http.ResponseWriter, r *http.Request) {
 	kind := f.Str("kind")
 	payment := posPayment(f)
 	in := service.MarketRecordInput{
-		ProductID: f.ID("product_id", "产品"),
-		Kind:      kind,
-		Qty:       f.Qty("qty", "数量"),
-		UnitPrice: f.Money("unit_price", "单价"),
-		Discount:  f.Money("discount", "优惠"),
-		Channel:   "manual", OccurredAt: f.Str("occurred_at"),
-		Payment: payment,
-		Note:    f.Str("note"),
+		PriceSpecified: f.Str("unit_price") != "",
+		SavePrice:      f.Bool("save_price"),
+		ProductID:      f.ID("product_id", "产品"),
+		Kind:           kind,
+		Qty:            f.Qty("qty", "数量"),
+		UnitPrice:      f.Money("unit_price", "单价"),
+		Discount:       f.Money("discount", "优惠"),
+		Channel:        "manual",
+		OccurredAt:     f.Str("occurred_at"),
+		Payment:        payment,
+		Note:           f.Str("note"),
 	}
 	if err := f.Err(); err != nil {
 		s.renderPOSPanel(w, r, marketID, map[string]any{"ScanError": userMessage(err)})
@@ -199,13 +207,22 @@ func (s *Server) handleAddRecord(w http.ResponseWriter, r *http.Request) {
 		in.Qty = oneBottle()
 	}
 	// 销售的成交价缺省用明细行/产品售价，服务层会自动补齐
-	if _, err := s.svc.AddMarketRecord(r.Context(), marketID, in, currentUser(r)); err != nil {
+	rid, err := s.svc.AddMarketRecord(r.Context(), marketID, in, currentUser(r))
+	if err != nil {
 		s.renderPOSPanel(w, r, marketID, map[string]any{"ScanError": userMessage(err)})
 		return
 	}
-	label := model.RecordKindLabel(kind)
+	label := model.RecordKindLabel(kind) + " 已记录"
+	if kind == model.RecordSale {
+		if rec, e := s.svc.Store.MarketRecordByID(r.Context(), rid); e == nil && rec != nil {
+			label += " · " + rec.ProductName + " · 单价 " + rec.UnitPrice.String4() + " · 实收 " + rec.Amount().String()
+			if in.SavePrice {
+				label += " · 已设为本场售价"
+			}
+		}
+	}
 	s.renderPOSPanel(w, r, marketID, map[string]any{
-		"ScanNotice": label + " 已记录",
+		"ScanNotice": label,
 		"ScanKind":   kind,
 		"Payment":    payment,
 	})
@@ -425,7 +442,7 @@ func writeJSON(w http.ResponseWriter, status int, payload any) {
 
 // Price 本场售价：优先用本场明细里的价格，没上架就用产品建议售价。
 func (t posTile) Price() model.Money {
-	if t.Item != nil && t.Item.UnitPrice > 0 {
+	if t.Item != nil {
 		return t.Item.UnitPrice
 	}
 	return t.Product.SalePrice
@@ -454,8 +471,11 @@ func (s *Server) handleCorrectSale(w http.ResponseWriter, r *http.Request) {
 	mid := pathID(r, "id")
 	f := newFormReader(r)
 	split, refund := f.Qty("split", "拆分数量"), f.Money("refund", "退款金额")
+	price := f.Money("unit_price", "成交单价")
 	err := f.Err()
-	if err == nil {
+	if err == nil && f.Str("unit_price") != "" {
+		err = s.svc.CorrectSalePrice(r.Context(), mid, pathID(r, "rid"), f.Str("revision"), price, userFrom(r))
+	} else if err == nil {
 		err = s.svc.CorrectSale(r.Context(), mid, pathID(r, "rid"), f.Str("revision"), f.Str("occurred_at"), split, refund, userFrom(r))
 	}
 	if err != nil {

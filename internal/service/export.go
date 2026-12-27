@@ -235,9 +235,9 @@ func (s *Service) ExportMarketSummary(ctx context.Context, from, to, status, key
 	detailCols := []Column{
 		{"单据号", 16, false}, {"市集名称", 24, false}, {"日期", 20, false}, {"产品编码", 14, false},
 		{"产品名称", 26, false}, {"带去", 8, false}, {"试饮", 8, false}, {"销售", 8, false},
-		{"赠送", 8, false}, {"损耗", 8, false}, {"单价", 12, true}, {"优惠", 10, true},
+		{"赠送", 8, false}, {"损耗", 8, false}, {"本场售价", 12, true}, {"优惠", 10, true},
 		{"销售额", 12, true}, {"单位成本", 12, true}, {"售出成本", 12, true},
-		{"试饮成本", 12, true}, {"净利润", 12, true},
+		{"试饮成本", 12, true}, {"单品利润（未扣固定费）", 23, true}, {"赠送损耗成本", 16, true}, {"扣点", 12, true}, {"毛利", 12, true}, {"实收均价", 12, true},
 	}
 	var detail [][]any
 	for _, r := range rows {
@@ -248,12 +248,12 @@ func (s *Service) ExportMarketSummary(ctx context.Context, from, to, status, key
 		if m == nil {
 			continue
 		}
-		for _, it := range m.Items {
+		for _, it := range m.ProductProfits().Rows {
 			detail = append(detail, []any{
-				m.Code, m.Name, m.DateRange, it.ProductSKU, it.ProductName,
+				m.Code, m.Name, m.DateRange(), it.ProductSKU, it.ProductName,
 				it.CarriedQty, it.TastingQty, it.SoldQty, it.GiftQty, it.LossQty,
 				it.UnitPrice, it.DiscountAmt, it.Revenue(), it.CostBasis(),
-				it.Cogs(), it.TastingCost(), it.NetProfit(),
+				it.Cogs(), it.TastingCost(), it.NetProfit(), it.LossCost(), it.Fees, it.GrossProfit(), it.EffectivePrice(),
 			})
 		}
 	}
@@ -327,17 +327,17 @@ func (s *Service) ExportMarketDetail(ctx context.Context, marketID int64) ([]byt
 	itemCols := []Column{
 		{"产品编码", 14, false}, {"产品名称", 26, false}, {"品类", 10, false},
 		{"带去", 8, false}, {"试饮", 8, false}, {"销售", 8, false}, {"赠送", 8, false},
-		{"损耗", 8, false}, {"单价", 12, true}, {"优惠", 10, true}, {"销售额", 12, true},
+		{"损耗", 8, false}, {"本场售价", 12, true}, {"优惠", 10, true}, {"销售额", 12, true},
 		{"单位成本", 12, true}, {"售出成本", 12, true}, {"试饮成本", 12, true},
-		{"赠送损耗成本", 12, true}, {"净贡献", 12, true}, {"试饮带动倍数", 12, false},
+		{"赠送损耗成本", 12, true}, {"单品利润（未扣固定费）", 23, true}, {"试饮带动倍数", 12, false}, {"扣点", 12, true}, {"毛利", 12, true}, {"实收均价", 12, true},
 	}
 	itemRows := make([][]any, 0, len(m.Items))
-	for _, it := range m.Items {
+	for _, it := range m.ProductProfits().Rows {
 		itemRows = append(itemRows, []any{
 			it.ProductSKU, it.ProductName, it.Category,
 			it.CarriedQty, it.TastingQty, it.SoldQty, it.GiftQty, it.LossQty,
 			it.UnitPrice, it.DiscountAmt, it.Revenue(), it.CostBasis(),
-			it.Cogs(), it.TastingCost(), it.LossCost(), it.NetProfit(), round2(it.Conversion()),
+			it.Cogs(), it.TastingCost(), it.LossCost(), it.NetProfit(), round2(it.Conversion()), it.Fees, it.GrossProfit(), it.EffectivePrice(),
 		})
 	}
 

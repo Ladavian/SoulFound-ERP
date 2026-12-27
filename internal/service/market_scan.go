@@ -141,14 +141,13 @@ func (s *Service) ScanMarket(ctx context.Context, marketID int64, code, kind, pa
 			if e != nil {
 				return e
 			}
+			price = p.SalePrice
 			_, err = s.Store.AddMarketItem(ctx, tx, &model.MarketItem{MarketID: marketID, ProductID: id, UnitPrice: p.SalePrice, SortOrder: order + 1})
 		}
 		if err != nil {
 			return err
 		}
-		if price == 0 {
-			price = p.SalePrice
-		}
+
 		record := model.MarketRecord{MarketID: marketID, ProductID: id, Kind: kind, Qty: model.QtyFromInt(1), UnitPrice: price, Channel: "scan", Payment: payment, Barcode: code, OccurredAt: store.Now()}
 		if user != nil {
 			record.CreatedBy = &user.ID

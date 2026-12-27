@@ -212,6 +212,7 @@ func (s *Server) marketPanelData(r *http.Request, marketID int64) (map[string]an
 
 	return map[string]any{
 		"Market":            m,
+		"Profits":           m.ProductProfits(),
 		"Totals":            m.Totals(),
 		"AvailableProducts": available,
 		"Shortages":         shortages,
@@ -292,12 +293,25 @@ func (s *Server) handleMarketItemAdd(w http.ResponseWriter, r *http.Request) {
 	id := pathID(r, "id")
 	f := newFormReader(r)
 	productID := f.ID("product_id", "产品")
-	if productID <= 0 {
-		s.failPartial(w, r, "markets/detail", "market_panel", nil, service.UserErrf("请选择要添加的产品"))
-		return
+	var price *model.Money
+	if f.Str("unit_price") != "" {
+		v := f.Money("unit_price", "本场售价")
+		price = &v
 	}
-	if _, err := s.svc.AddMarketProduct(r.Context(), id, productID, userFrom(r)); err != nil {
-		s.failPartial(w, r, "markets/detail", "market_panel", nil, err)
+	err := f.Err()
+	if err == nil {
+		_, err = s.svc.AddMarketProductAtPrice(r.Context(), id, productID, price, userFrom(r))
+	}
+	if err != nil {
+		panel, e := s.marketPanelData(r, id)
+		if e != nil {
+			http.Error(w, userMessage(e), 400)
+			return
+		}
+		panel["RowError"] = userMessage(err)
+		if e = s.rnd.RenderPartial(w, "markets/detail", "market_panel", panel); e != nil {
+			http.Error(w, e.Error(), 500)
+		}
 		return
 	}
 	s.renderMarketPanel(w, r, id)

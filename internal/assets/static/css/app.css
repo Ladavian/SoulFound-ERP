@@ -2328,3 +2328,12 @@ tr:nth-child(3) .rank-badge { background: var(--ice-100); border-color: var(--ic
   .actions-col:has(.sale-correction[open]) { flex-wrap:wrap; }
   .sale-correction[open] { width:100%; }
 }
+
+.market-profit { scroll-margin-top: calc(var(--safe-t) + var(--topbar-h) + 12px); }
+.market-profit .cell-sub { white-space:normal; overflow-wrap:anywhere; }
+.market-profit td.num { font-variant-numeric:tabular-nums; }
+.tile-profit { display:flex; flex-wrap:wrap; gap:4px 14px; padding:8px 0; border-top:1px solid var(--line); font-size:13px; color:var(--text-2); font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
+@container tablewrap (max-width:720px) {
+  .market-profit table.data td.num { white-space:normal; overflow-wrap:anywhere; }
+  .market-profit td.span-2 { border-top:1px solid var(--line); padding-top:8px; font-size:16px; }
+}

@@ -174,6 +174,13 @@ func (s *Service) SetMarketStatus(ctx context.Context, marketID int64, status st
 
 // AddMarketProduct 往市集里添加一个产品（单价默认取当前售价）。
 func (s *Service) AddMarketProduct(ctx context.Context, marketID, productID int64, user *model.User) (int64, error) {
+	return s.AddMarketProductAtPrice(ctx, marketID, productID, nil, user)
+}
+
+func (s *Service) AddMarketProductAtPrice(ctx context.Context, marketID, productID int64, price *model.Money, user *model.User) (int64, error) {
+	if price != nil && *price < 0 {
+		return 0, UserErrf("本场售价不能为负数")
+	}
 	if productID <= 0 {
 		return 0, UserErrf("请选择要添加的产品")
 	}
@@ -200,10 +207,14 @@ func (s *Service) AddMarketProduct(ctx context.Context, marketID, productID int6
 		if err != nil {
 			return err
 		}
+		unit := product.SalePrice
+		if price != nil {
+			unit = *price
+		}
 		id, err := s.Store.AddMarketItem(ctx, tx, &model.MarketItem{
 			MarketID:  marketID,
 			ProductID: productID,
-			UnitPrice: product.SalePrice,
+			UnitPrice: unit,
 			SortOrder: sortOrder + 1,
 		})
 		if err != nil {
@@ -266,7 +277,7 @@ func (s *Service) CopyLastMarketItems(ctx context.Context, marketID int64, user 
 		if p == nil || !p.IsActive {
 			continue // 已停用或已删除的产品不再带过来
 		}
-		if _, err := s.AddMarketProduct(ctx, marketID, it.ProductID, user); err != nil {
+		if _, err := s.AddMarketProductAtPrice(ctx, marketID, it.ProductID, &it.UnitPrice, user); err != nil {
 			return copied, err
 		}
 		copied++

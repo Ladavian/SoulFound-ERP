@@ -593,7 +593,7 @@ func (s *Server) handleProductDetail(w http.ResponseWriter, r *http.Request) {
 		totalProfit  model.Money
 	)
 	for _, m := range markets {
-		for _, it := range m.Items {
+		for _, it := range m.ProductProfits().Rows {
 			if it.ProductID != id {
 				continue
 			}

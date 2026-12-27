@@ -14,6 +14,7 @@
     </div>
   </div>
   <div class="page-head__actions">
+    {{if and $showCost $m.Items}}<a class="btn" href="#product-profits">单品利润</a>{{end}}
     <a class="btn" href="/markets">{{template "icon" "back"}}<span>市集列表</span></a>
     {{if not $m.IsSettled}}<a class="btn btn--primary" href="/markets/{{$m.ID}}/pos">{{template "icon" "cart"}}<span>打开收银台</span></a>{{end}}
     {{if and .CanManage (not $m.IsSettled)}}<a class="btn" href="/markets/{{$m.ID}}/edit">{{template "icon" "edit"}}<span>编辑信息</span></a>{{end}}
@@ -104,9 +105,42 @@
     </div>
     {{end}}
 
+    {{if and $showCost $m.Items}}
+    <section class="card market-profit" id="product-profits">
+      <div class="card__head">
+        <div class="card__title">单品成本与利润</div>
+        {{if $m.IsSettled}}<span class="badge badge--ok">结算成本已锁定</span>{{else}}<span class="badge badge--muted">按当前平均成本预估</span>{{end}}
+      </div>
+      <div class="table-wrap">
+        <table class="data data--stack">
+          <thead><tr><th>产品</th><th class="num">单位成本</th><th class="num">销售实收</th><th class="num">售出成本</th><th class="num">销售毛利</th><th class="num">其他消耗</th><th class="num">扣点</th><th class="num">单品利润</th></tr></thead>
+          <tbody>
+          {{range .Profits.Rows}}
+          <tr>
+            <td class="row-cell--main"><strong>{{.ProductName}}</strong><div class="cell-sub">{{.ProductSKU}} · 售出 {{.SoldQty}} {{.UnitOrDefault}}</div></td>
+            <td class="num" data-label="单位成本"><strong>{{money4 .CostBasis}}</strong>
+              {{if not .CostBasis}}<div class="cell-sub warn">成本为零，请核对</div>{{else if .HasSnapshot}}<div class="cell-sub">已锁定</div>{{else}}<div class="cell-sub">预估</div>{{end}}</td>
+            <td class="num" data-label="销售实收">{{money .Revenue}}{{if .SoldQty}}<div class="cell-sub">均价 {{money .EffectivePrice}}</div>{{end}}</td>
+            <td class="num" data-label="售出成本">{{money .Cogs}}</td>
+            <td class="num" data-label="销售毛利">{{money .GrossProfit}}</td>
+            <td class="num" data-label="其他消耗"><div>试饮 {{money .TastingCost}}</div><div class="cell-sub">赠送损耗 {{money .LossCost}}</div></td>
+            <td class="num" data-label="扣点">{{money .Fees}}</td>
+            <td class="num span-2" data-label="单品利润"><strong class="{{if .NetProfit.IsNeg}}neg{{else}}pos{{end}}">{{money .NetProfit}}</strong>
+              {{if .Revenue.IsPos}}<div class="cell-sub">利润率 {{pct .Margin}}</div>{{end}}</td>
+          </tr>
+          {{end}}
+          </tbody>
+        </table>
+      </div>
+      <div class="card__body">
+        <div class="small">单品利润合计 <strong>{{money .Profits.Contribution}}</strong> − 固定费用 {{money .Profits.Fixed}} = 本场净利润 <strong>{{money .Totals.NetProfit}}</strong></div>
+        <div class="tiny muted">按逐笔成交价扣除优惠与仅退款，再减售出成本、试饮、赠送损耗和实际扣点。固定费用只在整场扣一次。</div>
+      </div>
+    </section>
+    {{end}}
     <div class="card">
       <div class="card__head">
-        <div class="card__title">试饮与销售录入<span class="card__sub">改动后自动保存，单位：瓶</span></div>
+        <div class="card__title">试饮与销售录入<span class="card__sub">改动后自动保存。本场售价用于汇总录入及后续销售，已记逐笔成交价不变。</span></div>
         <div class="card__actions">
           {{if not $m.IsSettled}}
           <a class="btn btn--sm btn--primary" href="/markets/{{$m.ID}}/pos">{{template "icon" "cart"}}<span>去收银台逐笔记账</span></a>
@@ -128,14 +162,15 @@
               <th class="num" style="width:74px">销售</th>
               <th class="num" style="width:74px">赠送</th>
               <th class="num" style="width:74px">损耗</th>
-              <th class="num" style="width:96px">单价</th>
+              <th class="num" style="width:96px">本场售价</th>
               <th class="num" style="width:84px">优惠</th>
               {{if $showCost}}<th class="num" style="width:96px">销售额</th><th class="num" style="width:96px">净贡献</th>{{end}}
               <th style="width:56px"></th>
             </tr>
           </thead>
           <tbody>
-          {{range $it := $m.Items}}
+          {{range $i, $it := $m.Items}}
+            {{$profit := index $.Profits.Rows $i}}
             <tr class="entry-row{{if eq $it.ID $.RowErrorID}} is-error{{end}}" data-item-id="{{$it.ID}}"
                 {{if and $.CanManage (not $m.IsSettled)}}data-retryable="1"
                 hx-post="/markets/{{$m.ID}}/items/{{$it.ID}}"
@@ -150,7 +185,7 @@
                     <div class="strong">{{$it.ProductName}}</div>
                 <div class="tiny muted">
                   {{$it.ProductSKU}}
-                  {{if $showCost}} · 成本 {{money4 $it.CostBasis}}{{end}}
+                  {{if $showCost}} · 单位成本 {{money4 $it.CostBasis}}{{end}}
                   {{if not $m.IsSettled}} · 库存 {{$it.StockQty}}{{end}}
                   {{if and $showCost $it.HasSnapshot}} <span class="badge badge--muted">已锁定</span>{{end}}
                 </div>
@@ -182,19 +217,19 @@
                 <input class="input input--sm entry-input" type="text" inputmode="decimal" name="loss_qty" value="{{qtyInput $it.LossQty}}">
                 {{else}}{{$it.LossQty}}{{end}}
               </td>
-              <td class="num" data-label="单价">
+              <td class="num" data-label="本场售价">
                 {{if and $.CanManage (not $m.IsSettled)}}
-                <input class="input input--sm entry-input entry-input--price" type="text" inputmode="decimal" name="unit_price" value="{{moneyInput2 $it.UnitPrice}}">
+                <input class="input input--sm entry-input entry-input--price" type="text" inputmode="decimal" name="unit_price" value="{{moneyInput $it.UnitPrice}}">
                 {{else}}{{money $it.UnitPrice}}{{end}}
               </td>
               <td class="num" data-label="优惠">
                 {{if and $.CanManage (not $m.IsSettled)}}
-                <input class="input input--sm entry-input" type="text" inputmode="decimal" name="discount_amt" value="{{moneyInput2 $it.DiscountAmt}}">
+                <input class="input input--sm entry-input" type="text" inputmode="decimal" name="discount_amt" value="{{moneyInput $it.DiscountAmt}}">
                 {{else}}{{money $it.DiscountAmt}}{{end}}
               </td>
               {{if $showCost}}
-              <td class="num strong" data-label="销售额">{{money $it.Revenue}}</td>
-              <td class="num {{if $it.NetProfit.IsNeg}}neg{{else}}pos{{end}}" data-label="净贡献">{{money $it.NetProfit}}</td>
+              <td class="num strong" data-label="销售额">{{money $profit.Revenue}}</td>
+              <td class="num {{if $profit.NetProfit.IsNeg}}neg{{else}}pos{{end}}" data-label="净贡献">{{money $profit.NetProfit}}</td>
               {{end}}
               <td class="right" data-label="">
                 {{if and $.CanManage (not $m.IsSettled)}}
@@ -221,7 +256,7 @@
               <td class="entry-total__empty" colspan="2"></td>
               {{if $showCost}}
               <td class="num" data-label="销售额">{{money .Totals.Revenue}}</td>
-              <td class="num {{if .Totals.NetProfit.IsNeg}}neg{{else}}pos{{end}}" data-label="净贡献">{{money .Totals.NetProfit}}</td>
+              <td class="num {{if .Profits.Contribution.IsNeg}}neg{{else}}pos{{end}}" data-label="净贡献">{{money .Profits.Contribution}}</td>
               {{end}}
               <td class="entry-total__empty"></td>
             </tr>
@@ -250,7 +285,7 @@
           </button>
         </div>
         <form hx-post="/markets/{{$m.ID}}/items" hx-target="#market-panel" hx-swap="outerHTML" class="entry-actions">
-          <div class="field" style="min-width:240px;flex:1">
+          <div class="field" style="min-width:0;flex:1 1 220px">
             <label class="field__label" for="add-product">或单独添加一个产品</label>
             <select class="select" id="add-product" name="product_id">
               <option value="">— 选择产品 —</option>
@@ -259,6 +294,7 @@
               {{end}}
             </select>
           </div>
+          <label class="field" style="min-width:0;flex:1 1 140px"><span class="field__label">本场售价</span><input class="input" name="unit_price" inputmode="decimal" placeholder="留空沿用档案售价"></label>
           <button class="btn btn--primary" type="submit">{{template "icon" "plus"}}<span>添加</span></button>
         </form>
         <div class="tiny muted" style="margin-top:8px">

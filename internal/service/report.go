@@ -173,7 +173,7 @@ func (s *Service) ProductSalesRanking(ctx context.Context, from, to string, limi
 	}
 	agg := map[int64]*model.ProductSalesRow{}
 	for _, m := range markets {
-		for _, it := range m.Items {
+		for _, it := range m.ProductProfits().Rows {
 			row, ok := agg[it.ProductID]
 			if !ok {
 				row = &model.ProductSalesRow{
