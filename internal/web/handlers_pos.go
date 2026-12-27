@@ -98,7 +98,8 @@ func (s *Server) posPanelData(r *http.Request, marketID int64, view map[string]a
 
 	// 最近流水（默认 30 条，够现场回看）
 	recent := m.Records
-	if len(recent) > 30 {
+	showAll := r.URL.Query().Get("history") == "all"
+	if !showAll && len(recent) > 30 {
 		recent = recent[:30]
 	}
 
@@ -106,10 +107,13 @@ func (s *Server) posPanelData(r *http.Request, marketID int64, view map[string]a
 	data := map[string]any{
 		"Market":         m,
 		"Totals":         totals,
+		"Fees":           m.FeeReport(),
 		"GrossProfit":    totals.Revenue - totals.CogsSold,
 		"Summary":        summary,
 		"Tiles":          tiles,
 		"Records":        recent,
+		"ShowAll":        showAll,
+		"HasHistory":     len(m.Records) > 30,
 		"RecordKinds":    model.RecordKindOptions,
 		"CanManage":      canEdit(r, PermMarketManage),
 		"CanSettle":      canEdit(r, PermMarketSettle),
@@ -183,9 +187,13 @@ func (s *Server) handleAddRecord(w http.ResponseWriter, r *http.Request) {
 		Qty:       f.Qty("qty", "数量"),
 		UnitPrice: f.Money("unit_price", "单价"),
 		Discount:  f.Money("discount", "优惠"),
-		Channel:   "manual",
-		Payment:   payment,
-		Note:      f.Str("note"),
+		Channel:   "manual", OccurredAt: f.Str("occurred_at"),
+		Payment: payment,
+		Note:    f.Str("note"),
+	}
+	if err := f.Err(); err != nil {
+		s.renderPOSPanel(w, r, marketID, map[string]any{"ScanError": userMessage(err)})
+		return
 	}
 	if in.Qty == 0 {
 		in.Qty = oneBottle()
@@ -440,4 +448,19 @@ func onMarketCount(tiles []posTile) int {
 		}
 	}
 	return n
+}
+
+func (s *Server) handleCorrectSale(w http.ResponseWriter, r *http.Request) {
+	mid := pathID(r, "id")
+	f := newFormReader(r)
+	split, refund := f.Qty("split", "拆分数量"), f.Money("refund", "退款金额")
+	err := f.Err()
+	if err == nil {
+		err = s.svc.CorrectSale(r.Context(), mid, pathID(r, "rid"), f.Str("revision"), f.Str("occurred_at"), split, refund, userFrom(r))
+	}
+	if err != nil {
+		s.renderPOSPanel(w, r, mid, map[string]any{"ScanError": userMessage(err)})
+		return
+	}
+	s.renderPOSPanel(w, r, mid, map[string]any{"ScanNotice": "已调整原流水，并按成交时间重算扣点"})
 }

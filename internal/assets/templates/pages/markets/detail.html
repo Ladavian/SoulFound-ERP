@@ -269,116 +269,49 @@
       {{end}}
     </div>
 
-    <div class="card">
-      <div class="card__head">
-        <div class="card__title">活动费用<span class="card__sub">摊位费可设一口价或按销售额扣点</span></div>
-      </div>
-      <div class="card__body" style="padding-bottom:0">
-        <div class="tiny muted">
-          按销售额扣点的基数 = 线上收款销售额 <b>{{money .Totals.FeeBase}}</b>{{if .Totals.CashRevenue}}（现金收款 {{money .Totals.CashRevenue}} 不扣点）{{end}}。
-          收银时每笔销售可选「线上（扣点）」或「现金（不扣点）」。
-        </div>
-      </div>
-      <form hx-post="/markets/{{$m.ID}}/expenses" hx-target="#market-panel" hx-swap="outerHTML"
-            x-data="{ extra: 0 }">
-        <div class="table-wrap">
-          <table class="data data--compact entry-table">
-            <thead>
-              <tr>
-                <th style="width:130px">类别</th>
-                <th style="width:118px">计算方式</th>
-                <th class="num" style="width:96px">金额</th>
-                <th class="num" style="width:92px">比例</th>
-                <th class="num" style="width:110px">本场实际</th>
-                <th>备注</th>
-                {{if and .CanManage (not $m.IsSettled)}}<th style="width:48px"></th>{{end}}
-              </tr>
-            </thead>
-            <tbody>
-              {{range $e := $m.Expenses}}
-              <tr x-data="{ calc: '{{$e.Calc}}' }">
-                <td data-label="类别">
-                  {{if and $.CanManage (not $m.IsSettled)}}
-                  <select class="select input--sm" name="category">
-                    {{$cur := $e.Category}}
-                    {{range $.ExpenseCategories}}<option value="{{.Value}}"{{if eq .Value $cur}} selected{{end}}>{{.Label}}</option>{{end}}
-                  </select>
-                  {{else}}{{template "icon" "receipt"}} {{$e.CategoryLabel}}{{end}}
-                </td>
-                <td data-label="计算方式">
-                  {{if and $.CanManage (not $m.IsSettled)}}
-                  <select class="select input--sm" name="calc" x-model="calc">
-                    {{$curCalc := $e.Calc}}
-                    {{range $.ExpenseCalcs}}<option value="{{.Value}}"{{if eq .Value $curCalc}} selected{{end}}>{{.Label}}</option>{{end}}
-                  </select>
-                  {{else}}{{$e.CalcLabel}}{{end}}
-                </td>
-                <td class="num" data-label="金额">
-                  {{if and $.CanManage (not $m.IsSettled)}}
-                  <input class="input input--sm entry-input" type="text" inputmode="decimal" name="amount"
-                         value="{{moneyInput2 $e.Amount}}" :readonly="calc === 'percent'">
-                  {{else}}{{if $e.IsPercent}}<span class="muted">—</span>{{else}}{{money $e.Amount}}{{end}}{{end}}
-                </td>
-                <td class="num" data-label="比例">
-                  {{if and $.CanManage (not $m.IsSettled)}}
-                  <input class="input input--sm entry-input" type="text" inputmode="decimal" name="rate"
-                         value="{{$e.RatePercentInput}}" placeholder="3" :readonly="calc !== 'percent'">
-                  {{else}}{{$e.RatePercentText}}{{end}}
-                </td>
-                <td class="num strong" data-label="本场实际">{{money ($m.ExpenseActual $e)}}</td>
-                <td data-label="备注">
-                  {{if and $.CanManage (not $m.IsSettled)}}
-                  <input class="input input--sm" type="text" name="note" value="{{$e.Note}}">
-                  {{else}}{{$e.Note}}{{end}}
-                </td>
-                {{if and $.CanManage (not $m.IsSettled)}}<td></td>{{end}}
-              </tr>
-              {{end}}
-              {{if and .CanManage (not $m.IsSettled)}}
-              <template x-for="i in extra" :key="i">
-                <tr x-data="{ calc: 'fixed' }">
-                  <td data-label="类别">
-                    <select class="select input--sm" name="category">
-                      {{range .ExpenseCategories}}<option value="{{.Value}}">{{.Label}}</option>{{end}}
-                    </select>
-                  </td>
-                  <td data-label="计算方式">
-                    <select class="select input--sm" name="calc" x-model="calc">
-                      {{range .ExpenseCalcs}}<option value="{{.Value}}">{{.Label}}</option>{{end}}
-                    </select>
-                  </td>
-                  <td class="num" data-label="金额">
-                    <input class="input input--sm entry-input" type="text" inputmode="decimal" name="amount" value=""
-                           :readonly="calc === 'percent'">
-                  </td>
-                  <td class="num" data-label="比例">
-                    <input class="input input--sm entry-input" type="text" inputmode="decimal" name="rate" value=""
-                           placeholder="3" :readonly="calc !== 'percent'">
-                  </td>
-                  <td class="muted center" data-label="本场实际">保存后计算</td>
-                  <td data-label="备注"><input class="input input--sm" type="text" name="note" value=""></td>
-                  <td></td>
-                </tr>
-              </template>
-              {{end}}
-              {{if not $m.Expenses}}{{if not .CanManage}}
-              <tr><td colspan="6" class="muted center">还没有记录费用</td></tr>
-              {{end}}{{end}}
-            </tbody>
-          </table>
-        </div>
+    <section class="card" id="market-fees">
+      <div class="card__head"><div class="card__title">活动费用</div><strong>合计 {{money .Totals.ExpenseCost}}</strong></div>
+      <div class="card__body">
+        <div class="small">线上 {{money .Totals.FeeBase}} · 扣点 {{money .Fees.Fees}} · 线上应结 <strong>{{money .Fees.Due}}</strong></div>
+        <p class="tiny muted">现金 {{money .Totals.CashRevenue}} 不扣点。线上应结仅扣除比例费用，固定费用另计。</p>
+        {{if .Fees.HasSummary}}<p class="small warn">含汇总补录或迁移的销售。跨日销售请先在收银台核对并拆分实际成交时间。</p>{{end}}
         {{if and .CanManage (not $m.IsSettled)}}
-        <div class="card__foot" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
-          <button class="btn btn--sm" type="button" @click="extra++">{{template "icon" "plus"}}<span>添加一行费用</span></button>
-          <div style="margin-left:auto;display:flex;gap:8px;align-items:center">
-            <span class="save-state save-state--idle tiny">已同步</span>
-            <button class="btn btn--primary" type="submit">{{template "icon" "save"}}<span>保存费用</span></button>
+        <form method="post" action="/markets/{{$m.ID}}/expenses" hx-post="/markets/{{$m.ID}}/expenses" hx-target="#market-panel" hx-swap="outerHTML" data-fees data-start="{{$m.StartDate}}" data-end="{{$m.EndDate}}">
+          <input type="hidden" name="fee_version" value="{{.FeeVersion}}">
+          <div data-expenses>
+            {{range $i,$e := $m.Expenses}}
+              {{template "fee_editor" (dict "E" $e "Key" $i "Categories" $.ExpenseCategories "Calcs" $.ExpenseCalcs "Actual" ($m.ExpenseActual $e))}}
+            {{end}}
           </div>
-        </div>
+          <template data-new-expense>{{template "fee_editor" (dict "E" .EmptyExpense "Key" "new" "Categories" .ExpenseCategories "Calcs" .ExpenseCalcs "Actual" .EmptyExpense.Amount)}}</template>
+          <template data-new-rate>{{template "fee_change" (dict "Key" "new" "Start" "" "Input" "")}}</template>
+          <div id="fee-error" role="alert" class="warn"></div>
+          <div class="fee-actions">
+            <button class="btn" type="button" data-add-fee>＋ 添加费用</button>
+            <button class="btn btn--primary" type="submit">保存费用</button>
+          </div>
+        </form>
+        {{else}}
+          {{range $m.Expenses}}<p>{{.CategoryLabel}} · {{.CalcLabel}} {{if .IsPercent}}{{.Breakdown}}{{end}} · {{money ($m.ExpenseActual .)}} {{.Note}}</p>{{end}}
+          {{if $m.IsSettled}}<p class="tiny muted">已结算，调整费用前请先撤销结算。</p>{{end}}
         {{end}}
-      </form>
-    </div>
-
+      </div>
+    </section>
+    {{if .Fees.Days}}
+    <section class="card" id="fee-days">
+      <div class="card__head"><div class="card__title">每日结算明细</div></div>
+      <div class="card__body">
+        {{range $day := .Fees.Days}}
+        <details class="fee-day">
+          <summary>{{$day.Date}} · 销售 {{money $day.Revenue}} · 扣点 {{money $day.Fees}}</summary>
+          <p>售出 {{$day.Sold}} 瓶 · 线上 {{money $day.Online}} · 现金 {{money $day.Cash}}</p>
+          {{range $.Fees.Lines}}{{if eq .Date $day.Date}}<div class="small muted">{{.Category}} · {{.Start}} · {{money .Base}} × {{.Percent}} = {{money .Fee}}</div>{{end}}{{end}}
+          <p>线上应结 <strong>{{money $day.Due}}</strong>{{if $showCost}} · 未扣固定费用利润 {{money $day.Contribution}}{{end}}</p>
+        </details>
+        {{end}}
+      </div>
+    </section>
+    {{end}}
     {{if $m.Notes}}
     <div class="card">
       <div class="card__head"><div class="card__title">备注</div></div>
@@ -504,5 +437,32 @@
     </div>
     {{end}}
   </div>
+</div>
+{{end}}
+
+{{define "fee_editor"}}
+{{$e := .E}}
+<div class="fee-editor" data-fee-row data-mode="{{$e.Calc}}">
+  <input type="hidden" name="fee_key" value="{{.Key}}">
+  <div class="fee-fields">
+    <label>类别<select class="select" name="category">{{range .Categories}}<option value="{{.Value}}" {{if eq .Value $e.Category}}selected{{end}}>{{.Label}}</option>{{end}}</select></label>
+    <label>计算方式<select class="select" name="calc">{{range .Calcs}}<option value="{{.Value}}" {{if eq .Value $e.Calc}}selected{{end}}>{{.Label}}</option>{{end}}</select></label>
+    <label class="fee-fixed">金额<input class="input" inputmode="decimal" name="amount" value="{{if $e.Amount}}{{moneyInput $e.Amount}}{{end}}"></label>
+    <label class="fee-percent"><span><span class="fee-timed">初始</span>扣点（%）</span><input class="input" inputmode="decimal" name="rate" value="{{$e.RatePercentInput}}" placeholder="例如 20"></label>
+    <label>备注<input class="input" name="note" value="{{$e.Note}}"></label>
+  </div>
+  <div class="fee-timed">
+    <p class="tiny muted">北京时间。首个调点前沿用初始比例，之后按成交时间自动匹配。全天调点请选 00:00，免扣点填 0。</p>
+    <div data-rates>{{range $e.Changes}}{{template "fee_change" (dict "Key" $.Key "Start" .Start "Input" .Input)}}{{end}}</div>
+    <button class="btn btn--sm" type="button" data-add-rate>＋ 添加调点时间</button>
+  </div>
+  <div class="fee-actions"><span class="small muted">已保存金额 {{money .Actual}}</span><button type="button" class="btn btn--sm" data-remove-fee>移除费用</button></div>
+</div>
+{{end}}
+{{define "fee_change"}}
+<div class="fee-change">
+  <label>生效时间<input type="datetime-local" class="input" name="start_{{.Key}}" value="{{.Start}}"></label>
+  <label>新扣点（%）<input class="input" inputmode="decimal" name="pct_{{.Key}}" placeholder="例如 10" value="{{.Input}}"></label>
+  <button type="button" class="btn btn--sm" data-remove-rate>移除</button>
 </div>
 {{end}}

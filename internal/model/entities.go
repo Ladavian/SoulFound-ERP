@@ -750,7 +750,7 @@ func (m Market) Totals() MarketTotals {
 //
 // 扣点类费用的基数是 FeeBase（线上收款销售额），不含现金收款。
 func (m Market) ExpenseActual(e MarketExpense) Money {
-	return e.Actual(m.Totals().FeeBase)
+	return e.Charge(ComputeTotals(m.Items, nil, m.Records).FeeBase, m.Records)
 }
 
 // SaleCount 销售笔数（现场收银用）。
@@ -1114,7 +1114,7 @@ func ComputeTotals(items []MarketItem, expenses []MarketExpense, records []Marke
 	}
 	// 费用可能按销售额扣点：基数只含线上收款的销售额，现金收款不扣点
 	for _, e := range expenses {
-		t.ExpenseCost += e.Actual(t.FeeBase)
+		t.ExpenseCost += e.Charge(t.FeeBase, records)
 	}
 	t.NetProfit = t.Revenue - t.CogsSold - t.TastingCost - t.LossCost - t.ExpenseCost
 	return t
@@ -1249,6 +1249,7 @@ var ExpenseCategoryOptions = []Option{
 
 // MarketExpense 市集活动费用。
 type MarketExpense struct {
+	Changes  []FeeChange
 	ID       int64
 	MarketID int64
 	Category string
@@ -1262,16 +1263,21 @@ type MarketExpense struct {
 const (
 	ExpenseCalcFixed   = "fixed"
 	ExpenseCalcPercent = "percent"
+	ExpenseCalcTimed   = "timed"
 )
 
 // ExpenseCalcOptions 计算方式选项。
 var ExpenseCalcOptions = []Option{
 	{ExpenseCalcFixed, "一口价"},
 	{ExpenseCalcPercent, "按销售额扣点"},
+	{ExpenseCalcTimed, "分时段扣点"},
 }
 
 // ExpenseCalcLabel 计算方式中文名。
 func ExpenseCalcLabel(calc string) string {
+	if calc == ExpenseCalcTimed {
+		return "分时段扣点"
+	}
 	if calc == ExpenseCalcPercent {
 		return "按销售额扣点"
 	}
@@ -1279,14 +1285,14 @@ func ExpenseCalcLabel(calc string) string {
 }
 
 // IsPercent 是否按销售额比例计算。
-func (e MarketExpense) IsPercent() bool { return e.Calc == ExpenseCalcPercent }
+func (e MarketExpense) IsPercent() bool { return e.Calc == ExpenseCalcPercent || e.Timed() }
 
 // CalcLabel 计算方式中文名。
 func (e MarketExpense) CalcLabel() string { return ExpenseCalcLabel(e.Calc) }
 
 // RatePercentInput 比例输入框的值，例如 3 / 2.5。
 func (e MarketExpense) RatePercentInput() string {
-	if e.Rate <= 0 {
+	if e.Rate <= 0 && !e.Timed() {
 		return ""
 	}
 	return strconv.FormatFloat(float64(e.Rate)/100, 'f', -1, 64)
@@ -1294,7 +1300,7 @@ func (e MarketExpense) RatePercentInput() string {
 
 // RatePercentText 比例文本，例如 3% / 2.5%。
 func (e MarketExpense) RatePercentText() string {
-	if e.Rate <= 0 {
+	if e.Rate <= 0 && !e.Timed() {
 		return "—"
 	}
 	return strconv.FormatFloat(float64(e.Rate)/100, 'f', -1, 64) + "%"

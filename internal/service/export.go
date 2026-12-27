@@ -260,7 +260,7 @@ func (s *Service) ExportMarketSummary(ctx context.Context, from, to, status, key
 
 	expenseCols := []Column{
 		{"单据号", 16, false}, {"市集名称", 26, false}, {"费用类别", 14, false},
-		{"计算方式", 14, false}, {"比例", 8, false}, {"本场实际", 12, true}, {"备注", 30, false},
+		{"计算方式", 14, false}, {"比例及生效时间", 40, false}, {"本场实际", 12, true}, {"备注", 30, false},
 	}
 	var expenseRows [][]any
 	for _, r := range rows {
@@ -274,7 +274,7 @@ func (s *Service) ExportMarketSummary(ctx context.Context, from, to, status, key
 		for _, e := range m.Expenses {
 			expenseRows = append(expenseRows, []any{
 				m.Code, m.Name, e.CategoryLabel(),
-				e.CalcLabel(), e.RatePercentText(), m.ExpenseActual(e), e.Note,
+				e.CalcLabel(), e.Breakdown(), m.ExpenseActual(e), e.Note,
 			})
 		}
 	}
@@ -297,6 +297,7 @@ func (s *Service) ExportMarketDetail(ctx context.Context, marketID int64) ([]byt
 	}
 	totals := m.Totals()
 
+	fees := m.FeeReport()
 	overviewCols := []Column{{"项目", 22, false}, {"数值", 20, false}}
 	overview := [][]any{
 		{"单据号", m.Code},
@@ -310,7 +311,7 @@ func (s *Service) ExportMarketDetail(ctx context.Context, marketID int64) ([]byt
 		{"试饮瓶数", m.TastingQty()},
 		{"销售瓶数", m.SoldQty()},
 		{"试饮带动倍数", round2(m.ConversionRate())},
-		{"销售额", totals.Revenue},
+		{"销售额", totals.Revenue}, {"线上销售", totals.FeeBase}, {"现金销售", totals.CashRevenue()}, {"比例扣点", fees.Fees}, {"线上应结（未扣固定费）", fees.Due},
 		{"售出成本", totals.CogsSold},
 		{"试饮成本", totals.TastingCost},
 		{"赠送损耗成本", totals.LossCost},
@@ -341,21 +342,30 @@ func (s *Service) ExportMarketDetail(ctx context.Context, marketID int64) ([]byt
 	}
 
 	expenseCols := []Column{
-		{"费用类别", 14, false}, {"计算方式", 14, false}, {"比例", 8, false},
+		{"费用类别", 14, false}, {"计算方式", 14, false}, {"比例及生效时间", 40, false},
 		{"本场实际", 12, true}, {"备注", 30, false},
 	}
 	expenseRows := make([][]any, 0, len(m.Expenses))
 	for _, e := range m.Expenses {
 		expenseRows = append(expenseRows, []any{
-			e.CategoryLabel(), e.CalcLabel(), e.RatePercentText(),
+			e.CategoryLabel(), e.CalcLabel(), e.Breakdown(),
 			m.ExpenseActual(e), e.Note,
 		})
 	}
 
+	var daily, periods [][]any
+	for _, d := range fees.Days {
+		daily = append(daily, []any{d.Date, d.Sold, d.Online, d.Cash, d.Revenue(), d.Fees, d.Due(), d.Contribution()})
+	}
+	for _, l := range fees.Lines {
+		periods = append(periods, []any{l.Date, l.Category, l.Start, l.Percent, l.Base, l.Fee})
+	}
 	return WriteXLSX([]Table{
 		{Name: "市集概览", Columns: overviewCols, Rows: overview},
 		{Name: "产品销售明细", Columns: itemCols, Rows: itemRows},
 		{Name: "活动费用", Columns: expenseCols, Rows: expenseRows},
+		{Name: "每日结算", Columns: []Column{{"日期", 16, false}, {"销量", 10, false}, {"线上", 14, true}, {"现金", 14, true}, {"总销售", 14, true}, {"扣点", 14, true}, {"线上应结", 16, true}, {"未扣固定费用利润", 24, true}}, Rows: daily},
+		{Name: "扣点明细", Columns: []Column{{"日期", 16, false}, {"费用类别", 16, false}, {"生效时间（北京）", 24, false}, {"扣点", 12, false}, {"线上基数", 16, true}, {"扣点金额", 16, true}}, Rows: periods},
 	}, s.currencySymbol(ctx))
 }
 

@@ -13,15 +13,16 @@ import (
 
 // MarketRecordInput 现场记录一笔的输入。
 type MarketRecordInput struct {
-	ProductID int64
-	Kind      string
-	Qty       model.Qty
-	UnitPrice model.Money
-	Discount  model.Money
-	Channel   string // manual / scan
-	Payment   string // online 线上（扣点）/ cash 现金（不扣点）；空按线上
-	Barcode   string
-	Note      string
+	OccurredAt string
+	ProductID  int64
+	Kind       string
+	Qty        model.Qty
+	UnitPrice  model.Money
+	Discount   model.Money
+	Channel    string // manual / scan
+	Payment    string // online 线上（扣点）/ cash 现金（不扣点）；空按线上
+	Barcode    string
+	Note       string
 }
 
 // normalizePayment 空值按线上算（兼容老调用，默认有扣点）。
@@ -71,6 +72,14 @@ func (s *Service) AddMarketRecord(ctx context.Context, marketID int64, in Market
 		return 0, UserErrf("该市集已结算，不能再记账。如需修改请先「撤销结算」")
 	}
 
+	occurred := store.Now()
+	if in.OccurredAt != "" {
+		t, err := model.MarketTime(in.OccurredAt)
+		if err != nil || t.Format("2006-01-02") < m.StartDate || (m.EndDate != "" && t.Format("2006-01-02") > m.EndDate) {
+			return 0, UserErrf("补录时间应在市集日期范围内")
+		}
+		occurred = t.Format("2006-01-02T15:04:05Z07:00")
+	}
 	product, err := s.Store.ProductByID(ctx, in.ProductID)
 	if err != nil {
 		return 0, err
@@ -142,7 +151,7 @@ func (s *Service) AddMarketRecord(ctx context.Context, marketID int64, in Market
 			Payment:    normalizePayment(in.Payment),
 			Barcode:    strings.TrimSpace(in.Barcode),
 			Note:       strings.TrimSpace(in.Note),
-			OccurredAt: store.Now(),
+			OccurredAt: occurred,
 			CreatedBy:  userID,
 		})
 		if err != nil {
@@ -368,4 +377,83 @@ func StockWarning(item model.MarketItem, records []model.MarketRecord) string {
 		return fmt.Sprintf("已超出带去数量 %s", (out - item.CarriedQty).String())
 	}
 	return ""
+}
+
+// CorrectSale 只调整原单时间、拆分汇总销售或记录原单仅退款。版本不匹配时拒绝重放。
+func (s *Service) CorrectSale(ctx context.Context, mid, rid int64, version, at string, split model.Qty, refund model.Money, user *model.User) error {
+	return s.Store.Tx(ctx, func(tx *sql.Tx) error {
+		var status, start, end string
+		if err := tx.QueryRowContext(ctx, "SELECT status,start_date,end_date FROM markets WHERE id=?", mid).Scan(&status, &start, &end); err != nil {
+			return err
+		}
+		if status == model.MarketSettled {
+			return UserErrf("请先撤销结算")
+		}
+		records, err := s.Store.MarketRecordsTx(ctx, tx, mid)
+		if err != nil {
+			return err
+		}
+		var r model.MarketRecord
+		for _, it := range records {
+			if it.ID == rid {
+				r = it
+				break
+			}
+		}
+		if !r.IsSale() || version != r.Revision() {
+			return UserErrf("销售流水已变化或已撤销，请刷新后核对")
+		}
+		old := r
+		if split < 0 || refund < 0 || refund > r.Amount() {
+			return UserErrf("拆分数量或退款金额超出范围")
+		}
+		if refund > 0 {
+			if split != 0 || at != "" {
+				return UserErrf("退款请单独保存，按原销售时间扣减")
+			}
+			r.Discount += refund
+		} else {
+			t, err := model.MarketTime(at)
+			if err != nil || t.Format("2006-01-02") < start || (end != "" && t.Format("2006-01-02") > end) {
+				return UserErrf("请填写市集日期范围内的实际销售时间")
+			}
+			when := t.Format("2006-01-02T15:04:05Z07:00")
+			if split == 0 {
+				r.OccurredAt = when
+			} else {
+				if !r.IsSummary() || split >= r.Qty || t.Format(model.MarketMinute) == r.LocalMinute() {
+					return UserErrf("请拆出小于原数量的部分，并选择不同的成交时间")
+				}
+				part := r
+				part.Channel = "manual"
+				part.OccurredAt = when
+				part.Qty = split
+				part.Note = fmt.Sprintf("由汇总流水 #%d 拆分", rid)
+				part.Discount = r.Discount.MulRatio(float64(split) / float64(r.Qty))
+				r.Qty -= split
+				r.Discount = model.MulQty(r.Qty, r.UnitPrice) + part.Amount() - old.Amount()
+				if r.Discount < 0 || r.Amount() < 0 || part.Amount() < 0 || r.Amount()+part.Amount() != old.Amount() {
+					return UserErrf("拆分存在金额差异，请核对原单优惠和数量")
+				}
+				if _, err := s.Store.InsertMarketRecord(ctx, tx, &part); err != nil {
+					return err
+				}
+			}
+		}
+		if r.IsSummary() && refund > 0 {
+			r.Channel = "manual"
+		}
+		if _, err := tx.ExecContext(ctx, "UPDATE market_records SET qty=?,discount=?,occurred_at=?,channel=? WHERE market_id=? AND id=?", r.Qty, r.Discount, r.OccurredAt, r.Channel, mid, rid); err != nil {
+			return err
+		}
+		if refund > 0 {
+			if _, err := tx.ExecContext(ctx, "UPDATE market_items SET discount_amt=discount_amt+? WHERE market_id=? AND product_id=?", refund, mid, r.ProductID); err != nil {
+				return err
+			}
+		}
+		if err := s.refreshFeesTx(ctx, tx, mid); err != nil {
+			return err
+		}
+		return s.Store.Log(ctx, tx, user, "调整市集流水", "market", &mid, fmt.Sprintf("#%d 原时间 %s，调整时间 %s，拆分 %s，仅退款 %s", rid, old.OccurredAt, at, split, refund))
+	})
 }
