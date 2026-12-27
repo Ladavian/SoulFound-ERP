@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"sort"
 	"strings"
 	"time"
@@ -34,7 +35,7 @@ type MarketInput struct {
 //	赠送损耗 = Σ(每笔赠送/损耗的数量 × 单位成本)
 //	净利润   = 销售额 − 售出成本 − 试饮成本 − 赠送损耗 − 活动费用
 //
-// 已结算的市集使用结算时的成本快照，未结算的按产品当前平均成本估算；
+// 已结算的市集使用结算时的成本快照，未结算的优先按产品参考成本价估算；
 // 没有任何逐笔记录时（历史数据）退回按汇总数量计算。
 func ComputeMarketTotals(items []model.MarketItem, expenses []model.MarketExpense, records []model.MarketRecord) model.MarketTotals {
 	return model.ComputeTotals(items, expenses, records)
@@ -844,10 +845,8 @@ func (s *Service) SettleMarket(ctx context.Context, marketID int64, user *model.
 
 		for i := range items {
 			it := &items[i]
-			cost, err := poster.CostOf(it.ProductID)
-			if err != nil {
-				return err
-			}
+			// 市集锁定经营成本，库存流水仍由 Poster 按库存均价计价。
+			cost := it.CostBasis()
 			it.UnitCost = &cost
 
 			base := PostRequest{
@@ -993,5 +992,41 @@ func (s *Service) DeleteMarket(ctx context.Context, marketID int64, user *model.
 			return err
 		}
 		return s.Store.Log(ctx, tx, user, "删除市集", "market", &marketID, "")
+	})
+}
+
+// CorrectMarketCost 只修正选中单品的损益快照，保留库存流水和原结算时间。
+func (s *Service) CorrectMarketCost(ctx context.Context, mid, itemID int64, previous, reference model.Money, user *model.User) error {
+	return s.Store.Tx(ctx, func(tx *sql.Tx) error {
+		st, err := s.Store.MarketStatusTx(ctx, tx, mid)
+		if err != nil {
+			return err
+		}
+		if st != model.MarketSettled {
+			return UserErrf("仅已结算市集可校正成本")
+		}
+		items, err := s.Store.MarketItemsTx(ctx, tx, mid)
+		if err != nil {
+			return err
+		}
+		for _, it := range items {
+			if it.ID != itemID {
+				continue
+			}
+			if !it.ReferenceDiffers() || it.CostBasis() != previous || it.CostPrice != reference {
+				return UserErrf("成本已变化，请刷新后核对")
+			}
+			if err := s.Store.SetMarketItemCost(ctx, tx, it.ID, it.CostPrice); err != nil {
+				return err
+			}
+			if err := s.Store.SetMarketRecordCost(ctx, tx, mid, it.ProductID, it.CostPrice); err != nil {
+				return err
+			}
+			if err := s.refreshFeesTx(ctx, tx, mid); err != nil {
+				return err
+			}
+			return s.Store.Log(ctx, tx, user, "校正市集成本", "market", &mid, fmt.Sprintf("%s (#%d) %s → %s", it.ProductSKU, it.ProductID, previous.Plain4(), reference.Plain4()))
+		}
+		return UserErrf("未找到本场单品")
 	})
 }

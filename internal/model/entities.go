@@ -916,7 +916,7 @@ func (m Market) CarriedQty() Qty {
 // CostPerTasting 每杯试饮成本。
 func (m Market) CostPerTasting() Money { return DivByQty(m.TastingCost, m.TastingQty()) }
 
-// CostEstimated 成本是否为预估值（未结算时按当前平均成本估算）。
+// CostEstimated 成本是否为预估值（未结算时优先取参考成本价）。
 func (m Market) CostEstimated() bool { return m.Status != MarketSettled }
 
 // AvgOrderValue 单瓶均价。
@@ -1029,8 +1029,9 @@ type MarketRecord struct {
 	CreatedByName string
 	CreatedAt     string
 
-	// 关联查询字段：产品当前平均成本，未结算时作为成本估算
-	AvgCost Money
+	// 关联查询字段：产品当前参考成本价与库存均价
+	CostPrice Money
+	AvgCost   Money
 }
 
 // KindLabel 类型中文名。
@@ -1050,12 +1051,12 @@ func (r MarketRecord) Amount() Money {
 // HasSnapshot 是否已锁定成本。
 func (r MarketRecord) HasSnapshot() bool { return r.UnitCost != nil }
 
-// CostBasis 成本计价基础：已结算用快照，否则用当前平均成本。
+// CostBasis 成本计价基础：已结算用快照，否则优先用参考成本价。
 func (r MarketRecord) CostBasis() Money {
 	if r.UnitCost != nil {
 		return *r.UnitCost
 	}
-	return r.AvgCost
+	return Product{CostPrice: r.CostPrice, AvgCost: r.AvgCost}.CostPriceOrAvg()
 }
 
 // Cost 该笔成本（销售计入售出成本，试饮/赠送/损耗计入对应支出）。
@@ -1142,6 +1143,7 @@ type MarketItem struct {
 
 	// 关联查询字段
 	SalePrice Money
+	CostPrice Money
 	AvgCost   Money
 	StockQty  Qty
 	Unit      string
@@ -1153,12 +1155,12 @@ func (i MarketItem) Revenue() Money {
 	return MulQty(i.SoldQty, i.UnitPrice) - i.DiscountAmt
 }
 
-// CostBasis 成本计价基础：已结算用快照，否则用当前平均成本。
+// CostBasis 成本计价基础：已结算用快照，否则优先用参考成本价。
 func (i MarketItem) CostBasis() Money {
 	if i.UnitCost != nil {
 		return *i.UnitCost
 	}
-	return i.AvgCost
+	return Product{CostPrice: i.CostPrice, AvgCost: i.AvgCost}.CostPriceOrAvg()
 }
 
 // HasSnapshot 是否已有成本快照。

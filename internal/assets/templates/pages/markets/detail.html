@@ -48,7 +48,7 @@
   <div class="alert alert--info">
     {{template "icon" "info"}}
     <div class="alert__body">
-      当前显示的成本与利润是按产品<strong>当前平均成本</strong>的预估值。点「结算本场市集」后会锁定成本快照并扣减库存。
+      市集优先按产品档案的<strong>参考成本价</strong>估算利润，未填时暂用库存均价。点「结算本场市集」后会锁定成本快照并扣减库存。
     </div>
   </div>
   {{end}}
@@ -109,7 +109,7 @@
     <section class="card market-profit" id="product-profits">
       <div class="card__head">
         <div class="card__title">单品成本与利润</div>
-        {{if $m.IsSettled}}<span class="badge badge--ok">结算成本已锁定</span>{{else}}<span class="badge badge--muted">按当前平均成本预估</span>{{end}}
+        {{if $m.IsSettled}}<span class="badge badge--ok">结算成本已锁定</span>{{else}}<span class="badge badge--muted">优先按参考成本价预估</span>{{end}}
       </div>
       <div class="table-wrap">
         <table class="data data--stack">
@@ -119,7 +119,17 @@
           <tr>
             <td class="row-cell--main"><strong>{{.ProductName}}</strong><div class="cell-sub">{{.ProductSKU}} · 售出 {{.SoldQty}} {{.UnitOrDefault}}</div></td>
             <td class="num" data-label="单位成本"><strong>{{money4 .CostBasis}}</strong>
-              {{if not .CostBasis}}<div class="cell-sub warn">成本为零，请核对</div>{{else if .HasSnapshot}}<div class="cell-sub">已锁定</div>{{else}}<div class="cell-sub">预估</div>{{end}}</td>
+              <div class="cell-sub{{if not .CostBasis}} warn{{end}}">{{.CostSource}}{{if and .HasSnapshot (not .CostBasis)}} · 零成本请核对{{end}}</div>
+              {{if and $m.IsSettled .ReferenceDiffers}}
+              <div class="cell-sub">现参考价 {{money4 .CostPrice}}</div>
+              {{if $.CanSettle}}
+              <form method="post" action="/markets/{{$m.ID}}/reference-cost" onsubmit="return confirm('确定将本场该单品的单位成本从 {{moneyInput .CostBasis}} 调整为 {{moneyInput .CostPrice}}？将重算该单品和整场利润，库存与成交价不变。')">
+                <input type="hidden" name="item_id" value="{{.ID}}">
+                <input type="hidden" name="previous" value="{{moneyInput .CostBasis}}">
+                <input type="hidden" name="reference" value="{{moneyInput .CostPrice}}">
+                <button class="btn btn--sm" type="submit">按参考价校正</button>
+              </form>
+              {{end}}{{end}}</td>
             <td class="num" data-label="销售实收">{{money .Revenue}}{{if .SoldQty}}<div class="cell-sub">均价 {{money .EffectivePrice}}</div>{{end}}</td>
             <td class="num" data-label="售出成本">{{money .Cogs}}</td>
             <td class="num" data-label="销售毛利">{{money .GrossProfit}}</td>
@@ -441,8 +451,8 @@
     <div class="card">
       <div class="card__head"><div class="card__title">成本口径</div></div>
       <div class="card__body tiny text-2" style="line-height:1.8">
-        单位成本为该产品结算时的<strong>移动加权平均成本</strong>（采购到岸成本，含运费、关税分摊）。<br>
-        试饮、赠送、损耗都会按同一单位成本计入支出；{{if $m.IsSettled}}本场已结算，成本已锁定，之后采购价变化不会影响本场利润。{{else}}本场尚未结算，成本会随新的采购入库而变化。{{end}}
+        市集优先使用<strong>参考成本价</strong>，未填或为零时暂用库存均价，不使用电商成本价。库存流水仍按移动加权平均成本计价。<br>
+        试饮、赠送、损耗都会按同一单位成本计入支出；{{if $m.IsSettled}}本场已结算，成本已锁定，产品改价不会自动改写历史利润。旧场次可能锁定了库存均价，请核对单品成本。{{else}}本场尚未结算，调整产品档案后刷新即可查看新成本。{{end}}
       </div>
     </div>
     {{end}}

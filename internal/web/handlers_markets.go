@@ -575,3 +575,20 @@ func parseRatePercent(raw string) int {
 	}
 	return n*100 + frac
 }
+
+func (s *Server) handleMarketReferenceCost(w http.ResponseWriter, r *http.Request) {
+	id := pathID(r, "id")
+	target := "/markets/" + strconv.FormatInt(id, 10) + "#product-profits"
+	item, err := strconv.ParseInt(r.PostFormValue("item_id"), 10, 64)
+	old, e1 := model.ParseMoney(r.PostFormValue("previous"))
+	price, e2 := model.ParseMoney(r.PostFormValue("reference"))
+	if err != nil || e1 != nil || e2 != nil || r.PostFormValue("previous") == "" {
+		s.fail(w, r, target, service.UserErrf("请刷新页面后重新核对成本"))
+		return
+	}
+	if err := s.svc.CorrectMarketCost(r.Context(), id, item, old, price, userFrom(r)); err != nil {
+		s.fail(w, r, target, err)
+		return
+	}
+	s.ok(w, r, target, "已按参考成本价更新该单品及整场利润，库存未变")
+}

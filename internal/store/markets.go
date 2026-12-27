@@ -108,7 +108,13 @@ func (s *Store) ListMarkets(ctx context.Context, f MarketFilter) ([]model.Market
 	if err := s.attachMarketExpenses(ctx, out); err != nil {
 		return out, err
 	}
-	return out, s.attachMarketRecords(ctx, out)
+	if err := s.attachMarketRecords(ctx, out); err != nil {
+		return nil, err
+	}
+	for i := range out {
+		syncOpenMarket(&out[i])
+	}
+	return out, nil
 }
 
 // MarketByID 查询单场市集。
@@ -136,7 +142,17 @@ func (s *Store) MarketByID(ctx context.Context, id int64) (*model.Market, error)
 	m.Items = items
 	m.Expenses = expenses
 	m.Records = records
+	syncOpenMarket(m)
 	return m, nil
+}
+
+// 产品改价不会写入市集表，未结算的日均利润与试饮成本也要使用实时数据。
+func syncOpenMarket(m *model.Market) {
+	if m.IsSettled() {
+		return
+	}
+	t := m.Totals()
+	m.Revenue, m.CogsSold, m.TastingCost, m.LossCost, m.ExpenseTotal, m.NetProfit = t.Revenue, t.CogsSold, t.TastingCost, t.LossCost, t.ExpenseCost, t.NetProfit
 }
 
 // MarketItems 查询市集明细行（关联产品，带当前售价/成本/库存）。
@@ -149,7 +165,7 @@ func (s *Store) MarketItemsTx(ctx context.Context, tx DBTX, marketID int64) ([]m
 		`SELECT mi.id, mi.market_id, mi.product_id, p.name, p.sku, p.category,
 		        mi.carried_qty, mi.tasting_qty, mi.sold_qty, mi.gift_qty, mi.loss_qty,
 		        mi.unit_price, mi.discount_amt, mi.unit_cost, mi.note, mi.sort_order,
-		        p.sale_price, p.avg_cost, p.stock_qty, p.unit, p.image_url
+		        p.sale_price, p.cost_price, p.avg_cost, p.stock_qty, p.unit, p.image_url
 		 FROM market_items mi JOIN products p ON p.id = mi.product_id
 		 WHERE mi.market_id = ? ORDER BY mi.sort_order, mi.id`, marketID)
 	if err != nil {
@@ -166,7 +182,7 @@ func scanMarketItems(rows *sql.Rows) ([]model.MarketItem, error) {
 		if err := rows.Scan(&it.ID, &it.MarketID, &it.ProductID, &it.ProductName, &it.ProductSKU,
 			&it.Category, &it.CarriedQty, &it.TastingQty, &it.SoldQty, &it.GiftQty, &it.LossQty,
 			&it.UnitPrice, &it.DiscountAmt, &it.UnitCost, &it.Note, &it.SortOrder,
-			&it.SalePrice, &it.AvgCost, &it.StockQty, &it.Unit, &it.ImageURL); err != nil {
+			&it.SalePrice, &it.CostPrice, &it.AvgCost, &it.StockQty, &it.Unit, &it.ImageURL); err != nil {
 			return nil, err
 		}
 		out = append(out, it)
@@ -189,7 +205,7 @@ func (s *Store) attachMarketItems(ctx context.Context, list []model.Market) erro
 		`SELECT mi.id, mi.market_id, mi.product_id, p.name, p.sku, p.category,
 		        mi.carried_qty, mi.tasting_qty, mi.sold_qty, mi.gift_qty, mi.loss_qty,
 		        mi.unit_price, mi.discount_amt, mi.unit_cost, mi.note, mi.sort_order,
-		        p.sale_price, p.avg_cost, p.stock_qty, p.unit, p.image_url
+		        p.sale_price, p.cost_price, p.avg_cost, p.stock_qty, p.unit, p.image_url
 		 FROM market_items mi JOIN products p ON p.id = mi.product_id
 		 WHERE mi.market_id IN (`+placeholders(len(ids))+`) ORDER BY mi.sort_order, mi.id`,
 		idArgs(ids)...)
@@ -374,7 +390,7 @@ func (s *Store) MarketItemByID(ctx context.Context, id int64) (*model.MarketItem
 		`SELECT mi.id, mi.market_id, mi.product_id, p.name, p.sku, p.category,
 		        mi.carried_qty, mi.tasting_qty, mi.sold_qty, mi.gift_qty, mi.loss_qty,
 		        mi.unit_price, mi.discount_amt, mi.unit_cost, mi.note, mi.sort_order,
-		        p.sale_price, p.avg_cost, p.stock_qty, p.unit, p.image_url
+		        p.sale_price, p.cost_price, p.avg_cost, p.stock_qty, p.unit, p.image_url
 		 FROM market_items mi JOIN products p ON p.id = mi.product_id
 		 WHERE mi.id = ?`, id)
 	if err != nil {

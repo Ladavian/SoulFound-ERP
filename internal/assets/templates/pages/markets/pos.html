@@ -240,10 +240,10 @@
     {{if $showCost}}
     <div class="tile-profit">
       {{if .Profit}}
-      <span>{{if .Profit.HasSnapshot}}锁定{{else}}预估{{end}}单位成本 <b>{{money4 .Profit.CostBasis}}</b></span>
+      <span>单位成本 <b>{{money4 .Profit.CostBasis}}</b> · {{.Profit.CostSource}}</span>
       <span>实收 {{money .Profit.Revenue}}</span>
       <span>单品利润 <b class="{{if .Profit.NetProfit.IsNeg}}neg{{else}}pos{{end}}">{{money .Profit.NetProfit}}</b></span>
-      {{else}}<span>预估单位成本 {{money4 .Product.AvgCost}}</span>{{end}}
+      {{else}}<span>单位成本 {{money4 .Product.CostPriceOrAvg}} · {{.Product.MarketCostSource}}</span>{{end}}
     </div>
     {{end}}
     {{if .Warning}}<div class="pos-tile__warn">{{template "icon" "alert"}} {{.Warning}}</div>{{end}}

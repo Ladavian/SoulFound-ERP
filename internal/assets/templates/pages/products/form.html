@@ -204,11 +204,9 @@
         <div class="field">
           <label class="field__label" for="cost_price">参考成本价</label>
           <input class="input input--num" id="cost_price" name="cost_price" type="text" inputmode="decimal"
-                 value="{{moneyInput2 $p.CostPrice}}" placeholder="0.00">
+                 value="{{moneyInput $p.CostPrice}}" placeholder="0.00">
           <div class="field__hint">
-            手动维护的成本参考值，新建采购单时会预填。
-            <strong>利润计算用的是系统按入库自动算出的移动加权平均成本</strong>
-            {{if not .IsNew}}{{if $p.AvgCost}}（当前平均成本 {{money4 $p.AvgCost}}）{{end}}{{end}}，不是这个数。
+            市集核算利润和新建采购单优先用此价格，支持 4 位小数。未填或为零时暂用库存均价{{if $p.AvgCost}}（{{money4 $p.AvgCost}}）{{end}}。
           </div>
         </div>
         <div class="field">

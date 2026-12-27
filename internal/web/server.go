@@ -402,6 +402,7 @@ func (s *Server) routes() {
 	m.Handle("POST /markets/{id}/items/{itemID}", s.guard(PermMarketManage, s.handleMarketItemUpdate))
 	m.Handle("POST /markets/{id}/items/{itemID}/delete", s.guard(PermMarketManage, s.handleMarketItemDelete))
 	m.Handle("POST /markets/{id}/expenses", s.guard(PermMarketManage, s.handleMarketExpenses))
+	m.Handle("POST /markets/{id}/reference-cost", s.guardBoth(PermReportView, PermMarketSettle, s.handleMarketReferenceCost))
 	m.Handle("POST /markets/{id}/settle", s.guard(PermMarketSettle, s.handleMarketSettle))
 	m.Handle("POST /markets/{id}/unsettle", s.guard(PermMarketSettle, s.handleMarketUnsettle))
 	m.Handle("POST /markets/{id}/delete", s.guard(PermMarketManage, s.handleMarketDelete))
