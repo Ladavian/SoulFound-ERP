@@ -13,16 +13,17 @@ import (
 
 // MarketRecordInput 现场记录一笔的输入。
 type MarketRecordInput struct {
-	OccurredAt string
-	ProductID  int64
-	Kind       string
-	Qty        model.Qty
-	UnitPrice  model.Money
-	Discount   model.Money
-	Channel    string // manual / scan
-	Payment    string // online 线上（扣点）/ cash 现金（不扣点）；空按线上
-	Barcode    string
-	Note       string
+	PriceSpecified, SavePrice bool
+	OccurredAt                string
+	ProductID                 int64
+	Kind                      string
+	Qty                       model.Qty
+	UnitPrice                 model.Money
+	Discount                  model.Money
+	Channel                   string // manual / scan
+	Payment                   string // online 线上（扣点）/ cash 现金（不扣点）；空按线上
+	Barcode                   string
+	Note                      string
 }
 
 // normalizePayment 空值按线上算（兼容老调用，默认有扣点）。
@@ -88,39 +89,13 @@ func (s *Service) AddMarketRecord(ctx context.Context, marketID int64, in Market
 		return 0, UserErrf("产品不存在")
 	}
 
-	// 价格缺省时按明细行的售价，再退回产品售价
-	price := in.UnitPrice
-	if price == 0 {
-		for _, it := range m.Items {
-			if it.ProductID == in.ProductID {
-				price = it.UnitPrice
-				break
-			}
-		}
+	if in.SavePrice && (!in.PriceSpecified || in.Kind != model.RecordSale) {
+		return 0, UserErrf("设为本场售价时，请选择销售并填写单价")
 	}
-	if price == 0 {
-		price = product.SalePrice
-	}
-
 	var userID *int64
 	if user != nil {
 		uid := user.ID
 		userID = &uid
-	}
-
-	// 产品不在本场市集里就先上架
-	onMarket := false
-	for _, it := range m.Items {
-		if it.ProductID == in.ProductID {
-			onMarket = true
-			break
-		}
-	}
-	if !onMarket {
-		if _, err := s.AddMarketProduct(ctx, marketID, in.ProductID, user); err != nil {
-			return 0, err
-		}
-		// 上架后无需再取价格：下面用已解析好的 price 直接写入记录
 	}
 
 	channel := in.Channel
@@ -140,6 +115,31 @@ func (s *Service) AddMarketRecord(ctx context.Context, marketID int64, in Market
 		if st == model.MarketSettled {
 			return UserErrf("该市集已结算，不能再记账")
 		}
+		// 与扫码使用相同的本场价格；读价和写流水在同一事务内。
+		var price model.Money
+		err = tx.QueryRowContext(ctx, "SELECT unit_price FROM market_items WHERE market_id=? AND product_id=?", marketID, in.ProductID).Scan(&price)
+		if errors.Is(err, sql.ErrNoRows) {
+			price = product.SalePrice
+			order, e := s.Store.MaxMarketItemSort(ctx, tx, marketID)
+			if e != nil {
+				return e
+			}
+			_, err = s.Store.AddMarketItem(ctx, tx, &model.MarketItem{MarketID: marketID, ProductID: in.ProductID, UnitPrice: price, SortOrder: order + 1})
+		}
+		if err != nil {
+			return err
+		}
+		if in.PriceSpecified || in.UnitPrice != 0 {
+			price = in.UnitPrice
+		}
+		if in.Discount > model.MulQty(in.Qty, price) {
+			return UserErrf("优惠不能超过实际成交金额")
+		}
+		if in.SavePrice {
+			if _, err = tx.ExecContext(ctx, "UPDATE market_items SET unit_price=? WHERE market_id=? AND product_id=?", price, marketID, in.ProductID); err != nil {
+				return err
+			}
+		}
 		id, err := s.Store.InsertMarketRecord(ctx, tx, &model.MarketRecord{
 			MarketID:   marketID,
 			ProductID:  in.ProductID,
@@ -158,12 +158,15 @@ func (s *Service) AddMarketRecord(ctx context.Context, marketID int64, in Market
 			return err
 		}
 		newID = id
-		return s.Store.RecomputeMarketItemAggregates(ctx, tx, marketID)
+		if err := s.Store.RecomputeMarketItemAggregates(ctx, tx, marketID); err != nil {
+			return err
+		}
+		return s.refreshFeesTx(ctx, tx, marketID)
 	})
 	if err != nil {
 		return 0, err
 	}
-	return newID, s.RefreshMarketTotals(ctx, marketID)
+	return newID, nil
 }
 
 // UpdateMarketRecordRow 修改一笔记录（改数量、成交价、优惠或备注）。
@@ -381,6 +384,15 @@ func StockWarning(item model.MarketItem, records []model.MarketRecord) string {
 
 // CorrectSale 只调整原单时间、拆分汇总销售或记录原单仅退款。版本不匹配时拒绝重放。
 func (s *Service) CorrectSale(ctx context.Context, mid, rid int64, version, at string, split model.Qty, refund model.Money, user *model.User) error {
+	return s.correctSale(ctx, mid, rid, version, at, split, refund, nil, user)
+}
+
+// CorrectSalePrice 仅更正指定流水的成交价，不改其他流水、库存或产品档案。
+func (s *Service) CorrectSalePrice(ctx context.Context, mid, rid int64, version string, price model.Money, user *model.User) error {
+	return s.correctSale(ctx, mid, rid, version, "", 0, 0, &price, user)
+}
+
+func (s *Service) correctSale(ctx context.Context, mid, rid int64, version, at string, split model.Qty, refund model.Money, price *model.Money, user *model.User) error {
 	return s.Store.Tx(ctx, func(tx *sql.Tx) error {
 		var status, start, end string
 		if err := tx.QueryRowContext(ctx, "SELECT status,start_date,end_date FROM markets WHERE id=?", mid).Scan(&status, &start, &end); err != nil {
@@ -402,6 +414,21 @@ func (s *Service) CorrectSale(ctx context.Context, mid, rid int64, version, at s
 		}
 		if !r.IsSale() || version != r.Revision() {
 			return UserErrf("销售流水已变化或已撤销，请刷新后核对")
+		}
+		if price != nil {
+			if r.IsSummary() {
+				return UserErrf("汇总流水请在市集明细中更正售价")
+			}
+			if r.Qty <= 0 || *price < 0 || model.MulQty(r.Qty, *price) < r.Discount {
+				return UserErrf("单价无效，或成交金额低于原优惠与退款")
+			}
+			if _, err := tx.ExecContext(ctx, "UPDATE market_records SET unit_price=? WHERE market_id=? AND id=?", *price, mid, rid); err != nil {
+				return err
+			}
+			if err := s.refreshFeesTx(ctx, tx, mid); err != nil {
+				return err
+			}
+			return s.Store.Log(ctx, tx, user, "更正成交价", "market", &mid, fmt.Sprintf("流水 #%d 从 %s 改为 %s", rid, r.UnitPrice.String4(), price.String4()))
 		}
 		old := r
 		if split < 0 || refund < 0 || refund > r.Amount() {

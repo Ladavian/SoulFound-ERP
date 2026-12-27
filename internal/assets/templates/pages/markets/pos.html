@@ -166,10 +166,11 @@
       </select>
     </div>
     <div class="field">
-      <label class="field__label" for="manual-price">单价（可空）</label>
+      <label class="field__label" for="manual-price">本次成交单价</label>
       <input class="input" id="manual-price" name="unit_price" type="text" inputmode="decimal" value=""
-             placeholder="默认按售价" autocomplete="off">
+             placeholder="留空按本场售价" autocomplete="off">
     </div>
+    <label class="pick manual-out__wide"><input type="checkbox" name="save_price" value="1"> 同时设为本场售价，后续扫码和快捷销售沿用</label>
     <label class="field">补录时间（北京时间，留空为现在）<input type="datetime-local" class="input" name="occurred_at"></label>
     <button class="btn btn--primary manual-out__submit" type="submit">
       {{template "icon" "check"}}<span>确认出库</span>
@@ -236,6 +237,15 @@
       </div>
       <div class="pos-tile__price">{{money .Price}}</div>
     </div>
+    {{if $showCost}}
+    <div class="tile-profit">
+      {{if .Profit}}
+      <span>{{if .Profit.HasSnapshot}}锁定{{else}}预估{{end}}单位成本 <b>{{money4 .Profit.CostBasis}}</b></span>
+      <span>实收 {{money .Profit.Revenue}}</span>
+      <span>单品利润 <b class="{{if .Profit.NetProfit.IsNeg}}neg{{else}}pos{{end}}">{{money .Profit.NetProfit}}</b></span>
+      {{else}}<span>预估单位成本 {{money4 .Product.AvgCost}}</span>{{end}}
+    </div>
+    {{end}}
     {{if .Warning}}<div class="pos-tile__warn">{{template "icon" "alert"}} {{.Warning}}</div>{{end}}
     <div class="pos-actions">
       <button class="pos-btn pos-btn--sale" type="button"
@@ -302,7 +312,7 @@
             <th>产品</th>
             <th>类型</th>
             <th class="num">数量</th>
-            {{if $showCost}}<th class="num">单价</th><th class="num">金额</th>{{end}}
+            <th class="num">成交单价</th><th class="num">实收</th>
             <th>备注</th>
             <th class="actions-col">操作</th>
           </tr>
@@ -322,13 +332,20 @@
               {{if .FromScan}}<span class="badge badge--muted">{{template "icon" "scan"}}</span>{{end}}
             </td>
             <td class="num" data-label="数量">{{.Qty}}</td>
-            {{if $showCost}}<td class="num" data-label="单价">{{money .UnitPrice}}</td><td class="num" data-label="金额">{{money .Amount}}</td>{{end}}
+            <td class="num" data-label="成交单价">{{if .IsSale}}{{money .UnitPrice}}{{else}}—{{end}}</td><td class="num" data-label="实收">{{if .IsSale}}{{money .Amount}}{{else}}—{{end}}</td>
             <td class="muted" data-label="备注">{{.Note}}</td>
             <td class="actions-col">
               {{if and $canManage (not $settled)}}
               {{if .IsSale}}
               <details class="sale-correction">
                 <summary>调整{{if .IsSummary}} / 拆分{{end}}</summary>
+                {{if and (gt .Qty 0) (not .IsSummary)}}
+                <form hx-post="/markets/{{$m.ID}}/records/{{.ID}}/correct{{if $.ShowAll}}?history=all{{end}}" hx-confirm="仅更正这笔销售的单价，保留原优惠与退款，确认保存？" hx-target="#pos-panel" hx-swap="innerHTML">
+                  <input type="hidden" name="revision" value="{{.Revision}}">
+                  <label>成交单价<input class="input" name="unit_price" inputmode="decimal" value="{{moneyInput .UnitPrice}}" required></label>
+                  <button class="btn btn--sm" type="submit">更正本笔单价</button>
+                </form>
+                {{end}}
                 <form hx-post="/markets/{{$m.ID}}/records/{{.ID}}/correct{{if $.ShowAll}}?history=all{{end}}" hx-target="#pos-panel" hx-swap="innerHTML">
                   <input type="hidden" name="revision" value="{{.Revision}}">
                   <label>北京时间<input class="input" type="datetime-local" name="occurred_at" value="{{.LocalMinute}}" required></label>
