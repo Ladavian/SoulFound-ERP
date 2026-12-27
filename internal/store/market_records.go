@@ -13,7 +13,7 @@ import (
 const recordCols = `mr.id, mr.market_id, mr.product_id, p.name, p.sku, mr.kind, mr.qty,
 	mr.unit_price, mr.discount, mr.unit_cost, mr.channel, mr.payment, mr.barcode, mr.note,
 	mr.occurred_at, mr.created_by, COALESCE(NULLIF(u.full_name, ''), u.username, ''),
-	mr.created_at, p.avg_cost`
+	mr.created_at, p.cost_price, p.avg_cost`
 
 const recordFrom = ` FROM market_records mr
 	JOIN products p ON p.id = mr.product_id
@@ -23,7 +23,7 @@ func scanRecord(row interface{ Scan(...any) error }) (*model.MarketRecord, error
 	var r model.MarketRecord
 	err := row.Scan(&r.ID, &r.MarketID, &r.ProductID, &r.ProductName, &r.ProductSKU,
 		&r.Kind, &r.Qty, &r.UnitPrice, &r.Discount, &r.UnitCost, &r.Channel, &r.Payment, &r.Barcode,
-		&r.Note, &r.OccurredAt, &r.CreatedBy, &r.CreatedByName, &r.CreatedAt, &r.AvgCost)
+		&r.Note, &r.OccurredAt, &r.CreatedBy, &r.CreatedByName, &r.CreatedAt, &r.CostPrice, &r.AvgCost)
 	if err != nil {
 		return nil, err
 	}

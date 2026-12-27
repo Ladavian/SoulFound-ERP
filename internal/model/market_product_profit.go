@@ -92,3 +92,24 @@ func (m Market) ProductProfits() MarketProfits {
 	}
 	return out
 }
+
+func (i MarketItem) CostSource() string {
+	if i.HasSnapshot() {
+		return "结算快照"
+	}
+	return Product{CostPrice: i.CostPrice, AvgCost: i.AvgCost}.MarketCostSource()
+}
+
+func (p Product) MarketCostSource() string {
+	if p.CostPrice > 0 {
+		return "参考成本价"
+	}
+	if p.AvgCost > 0 {
+		return "未填参考价，暂用库存均价"
+	}
+	return "成本缺失，请补参考价"
+}
+
+func (i MarketItem) ReferenceDiffers() bool {
+	return i.UnitCost != nil && i.CostPrice > 0 && i.CostPrice != *i.UnitCost
+}

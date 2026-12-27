@@ -237,7 +237,7 @@ func (s *Service) ExportMarketSummary(ctx context.Context, from, to, status, key
 		{"产品名称", 26, false}, {"带去", 8, false}, {"试饮", 8, false}, {"销售", 8, false},
 		{"赠送", 8, false}, {"损耗", 8, false}, {"本场售价", 12, true}, {"优惠", 10, true},
 		{"销售额", 12, true}, {"单位成本", 12, true}, {"售出成本", 12, true},
-		{"试饮成本", 12, true}, {"单品利润（未扣固定费）", 23, true}, {"赠送损耗成本", 16, true}, {"扣点", 12, true}, {"毛利", 12, true}, {"实收均价", 12, true},
+		{"试饮成本", 12, true}, {"单品利润（未扣固定费）", 23, true}, {"赠送损耗成本", 16, true}, {"扣点", 12, true}, {"毛利", 12, true}, {"实收均价", 12, true}, {"成本来源", 22, false},
 	}
 	var detail [][]any
 	for _, r := range rows {
@@ -253,7 +253,7 @@ func (s *Service) ExportMarketSummary(ctx context.Context, from, to, status, key
 				m.Code, m.Name, m.DateRange(), it.ProductSKU, it.ProductName,
 				it.CarriedQty, it.TastingQty, it.SoldQty, it.GiftQty, it.LossQty,
 				it.UnitPrice, it.DiscountAmt, it.Revenue(), it.CostBasis(),
-				it.Cogs(), it.TastingCost(), it.NetProfit(), it.LossCost(), it.Fees, it.GrossProfit(), it.EffectivePrice(),
+				it.Cogs(), it.TastingCost(), it.NetProfit(), it.LossCost(), it.Fees, it.GrossProfit(), it.EffectivePrice(), it.CostSource(),
 			})
 		}
 	}
@@ -329,7 +329,7 @@ func (s *Service) ExportMarketDetail(ctx context.Context, marketID int64) ([]byt
 		{"带去", 8, false}, {"试饮", 8, false}, {"销售", 8, false}, {"赠送", 8, false},
 		{"损耗", 8, false}, {"本场售价", 12, true}, {"优惠", 10, true}, {"销售额", 12, true},
 		{"单位成本", 12, true}, {"售出成本", 12, true}, {"试饮成本", 12, true},
-		{"赠送损耗成本", 12, true}, {"单品利润（未扣固定费）", 23, true}, {"试饮带动倍数", 12, false}, {"扣点", 12, true}, {"毛利", 12, true}, {"实收均价", 12, true},
+		{"赠送损耗成本", 12, true}, {"单品利润（未扣固定费）", 23, true}, {"试饮带动倍数", 12, false}, {"扣点", 12, true}, {"毛利", 12, true}, {"实收均价", 12, true}, {"成本来源", 22, false},
 	}
 	itemRows := make([][]any, 0, len(m.Items))
 	for _, it := range m.ProductProfits().Rows {
@@ -337,7 +337,7 @@ func (s *Service) ExportMarketDetail(ctx context.Context, marketID int64) ([]byt
 			it.ProductSKU, it.ProductName, it.Category,
 			it.CarriedQty, it.TastingQty, it.SoldQty, it.GiftQty, it.LossQty,
 			it.UnitPrice, it.DiscountAmt, it.Revenue(), it.CostBasis(),
-			it.Cogs(), it.TastingCost(), it.LossCost(), it.NetProfit(), round2(it.Conversion()), it.Fees, it.GrossProfit(), it.EffectivePrice(),
+			it.Cogs(), it.TastingCost(), it.LossCost(), it.NetProfit(), round2(it.Conversion()), it.Fees, it.GrossProfit(), it.EffectivePrice(), it.CostSource(),
 		})
 	}
 

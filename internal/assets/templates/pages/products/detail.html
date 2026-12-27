@@ -204,7 +204,7 @@
           {{if $showCost}}
           <dt>参考成本价</dt>
           <dd>
-            {{if $p.CostPrice}}{{money $p.CostPrice}}{{else}}<span class="muted">—</span>{{end}}
+            {{if $p.CostPrice}}{{money4 $p.CostPrice}}{{else}}<span class="muted">—</span>{{end}}
             {{if $p.AvgCost}}<div class="tiny muted">当前平均成本 {{money4 $p.AvgCost}}（系统按入库自动计算）</div>{{end}}
           </dd>
           {{end}}
