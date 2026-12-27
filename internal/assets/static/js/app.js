@@ -411,3 +411,44 @@
   })();
 
 })();
+
+// 费用编辑器通过事件委托支持 HTMX 替换后的面板。每项费用独立命名，移除中间行不会串位。
+(function () {
+  let nextKey = 0;
+  function addRate(form, row) {
+    const change = form.querySelector('[data-new-rate]').content.firstElementChild.cloneNode(true);
+    const key = row.querySelector('[name=fee_key]').value;
+    change.querySelectorAll('input').forEach(input => { input.name = input.name.replace(/_new$/, '_' + key); });
+    const existing = row.querySelectorAll('[type="datetime-local"]');
+    const input = change.querySelector('[type="datetime-local"]');
+    input.min = form.dataset.start + 'T00:00';
+    input.max = form.dataset.end + 'T23:59';
+    const day = existing.length ? existing[existing.length - 1].value.slice(0,10) : form.dataset.start;
+    if (day && day < form.dataset.end) {
+      const next = new Date(day + 'T00:00:00Z');
+      next.setUTCDate(next.getUTCDate() + 1);
+      input.value = next.toISOString().slice(0,16);
+    }
+    row.querySelector('[data-rates]').appendChild(change);
+  }
+  document.addEventListener('change', e => {
+    if (!e.target.matches('[data-fees] select[name=calc]')) return;
+    const row = e.target.closest('[data-fee-row]');
+    row.dataset.mode = e.target.value;
+    if (e.target.value === 'timed' && !row.querySelector('.fee-change')) addRate(e.target.form, row);
+  });
+  document.addEventListener('click', e => {
+    const btn = e.target.closest('[data-fees] button[type=button]');
+    if (!btn) return;
+    const form = btn.form;
+    const row = btn.closest('[data-fee-row]');
+    if (btn.hasAttribute('data-add-fee')) {
+      const item = form.querySelector('[data-new-expense]').content.firstElementChild.cloneNode(true);
+      item.querySelector('[name=fee_key]').value = 'new' + (++nextKey);
+      form.querySelector('[data-expenses]').appendChild(item);
+      item.querySelector('select').focus();
+    } else if (btn.hasAttribute('data-add-rate')) addRate(form, row);
+    else if (btn.hasAttribute('data-remove-rate')) btn.closest('.fee-change').remove();
+    else if (btn.hasAttribute('data-remove-fee') && confirm('移除这项费用？保存费用后生效。')) row.remove();
+  });
+})();

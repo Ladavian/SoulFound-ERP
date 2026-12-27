@@ -2,6 +2,7 @@ package web
 
 import (
 	"fmt"
+	"html"
 	"net/http"
 	"strconv"
 	"strings"
@@ -215,7 +216,10 @@ func (s *Server) marketPanelData(r *http.Request, marketID int64) (map[string]an
 		"AvailableProducts": available,
 		"Shortages":         shortages,
 		"ExpenseCategories": model.ExpenseCategoryOptions,
+		"FeeVersion":        model.FeeVersion(m.Expenses),
 		"ExpenseCalcs":      model.ExpenseCalcOptions,
+		"Fees":              m.FeeReport(),
+		"EmptyExpense":      model.MarketExpense{Calc: model.ExpenseCalcFixed},
 		"ShowCost":          canEdit(r, PermReportView),
 		"CanManage":         canEdit(r, PermMarketManage),
 		"CanSettle":         canEdit(r, PermMarketSettle),
@@ -380,6 +384,20 @@ func (s *Server) handleMarketItemDelete(w http.ResponseWriter, r *http.Request) 
 
 func (s *Server) handleMarketExpenses(w http.ResponseWriter, r *http.Request) {
 	id := pathID(r, "id")
+	fail := func(err error) {
+		if !isHTMX(r) {
+			s.fail(w, r, "/markets/"+itoa(id)+"#market-fees", err)
+			return
+		}
+		w.Header().Set("HX-Retarget", "#fee-error")
+		w.Header().Set("HX-Reswap", "innerHTML")
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		fmt.Fprint(w, html.EscapeString(userMessage(err)))
+	}
+	if err := r.ParseForm(); err != nil {
+		fail(service.UserErrf("费用表单不完整，请刷新后重试"))
+		return
+	}
 	f := newFormReader(r)
 	categories := f.List("category")
 	amounts := f.List("amount")
@@ -387,6 +405,19 @@ func (s *Server) handleMarketExpenses(w http.ResponseWriter, r *http.Request) {
 	rates := f.List("rate")
 	notes := f.List("note")
 
+	if len(categories) == 0 && f.Str("fee_version") == "" {
+		fail(service.UserErrf("未收到费用数据"))
+		return
+	}
+	// 旧版纯固定金额表单不含计算方式与比例。
+	if len(calcs) == 0 && len(rates) == 0 && f.Str("fee_version") == "" {
+		calcs = make([]string, len(categories))
+		rates = make([]string, len(categories))
+	}
+	if len(categories) != len(calcs) || len(amounts) != len(categories) || len(rates) != len(categories) {
+		fail(service.UserErrf("费用字段不完整，请刷新后重试"))
+		return
+	}
 	// 说明：表单里的「金额」和「比例」输入框是按计算方式只读（不是 disabled）。
 	// 以前用 :disabled：浏览器不会提交被禁用的输入 → amount[] / rate[] 两个
 	// 并列数组有的行少一个 → 按位置对不上（比如「第 2 行请填写比例」→ 存不进去）。
@@ -394,16 +425,25 @@ func (s *Server) handleMarketExpenses(w http.ResponseWriter, r *http.Request) {
 	expenses := make([]model.MarketExpense, 0, len(categories))
 	for i := range categories {
 		calc := at(calcs, i)
-		if calc != model.ExpenseCalcPercent {
-			calc = model.ExpenseCalcFixed
-		}
 		var amount model.Money
 		var rate int
-		if calc == model.ExpenseCalcPercent {
+		var changes []model.FeeChange
+		if calc == model.ExpenseCalcTimed || calc == model.ExpenseCalcPercent {
 			rate = parseRatePercent(at(rates, i))
-			if rate <= 0 || rate > 10000 {
-				f.AddError("第 %d 行选择了按销售额扣点，请填写比例（大于 0 且不超过 100）", i+1)
+			if rate < 0 || rate > 10000 || (rate == 0 && calc == model.ExpenseCalcPercent) {
+				f.AddError("第 %d 行请填写有效的扣点比例，最多两位小数", i+1)
 				continue
+			}
+			if calc == model.ExpenseCalcTimed {
+				key := at(f.List("fee_key"), i)
+				starts, values := f.List("start_"+key), f.List("pct_"+key)
+				if key == "" || len(starts) == 0 || len(starts) != len(values) {
+					f.AddError("第 %d 行请完整填写分时段扣点", i+1)
+					continue
+				}
+				for j, start := range starts {
+					changes = append(changes, model.FeeChange{Start: start, Rate: parseRatePercent(values[j])})
+				}
 			}
 		} else {
 			var err error
@@ -418,15 +458,20 @@ func (s *Server) handleMarketExpenses(w http.ResponseWriter, r *http.Request) {
 			Amount:   amount,
 			Calc:     calc,
 			Rate:     rate,
+			Changes:  changes,
 			Note:     at(notes, i),
 		})
 	}
 	if err := f.Err(); err != nil {
-		s.failPartial(w, r, "markets/detail", "market_panel", nil, err)
+		fail(err)
 		return
 	}
-	if err := s.svc.SaveMarketExpenses(r.Context(), id, expenses, userFrom(r)); err != nil {
-		s.failPartial(w, r, "markets/detail", "market_panel", nil, err)
+	version := f.Str("fee_version")
+	if version == "" {
+		version = "legacy"
+	}
+	if err := s.svc.SaveMarketExpensesVersion(r.Context(), id, expenses, userFrom(r), version); err != nil {
+		fail(err)
 		return
 	}
 	s.renderMarketPanel(w, r, id)
@@ -492,12 +537,27 @@ func parseRatePercent(raw string) int {
 	v := strings.TrimSpace(raw)
 	v = strings.TrimSuffix(v, "%")
 	v = strings.TrimSpace(v)
-	if v == "" {
-		return 0
-	}
-	f, err := strconv.ParseFloat(v, 64)
-	if err != nil || f < 0 {
+	parts := strings.Split(v, ".")
+	if len(parts) > 2 || parts[0] == "" {
 		return -1
 	}
-	return int(f*100 + 0.5)
+	for _, p := range parts {
+		for _, c := range p {
+			if c < '0' || c > '9' {
+				return -1
+			}
+		}
+	}
+	n, err := strconv.Atoi(parts[0])
+	if err != nil || n > 100 {
+		return -1
+	}
+	frac := 0
+	if len(parts) == 2 {
+		if len(parts[1]) > 2 || parts[1] == "" {
+			return -1
+		}
+		frac, _ = strconv.Atoi((parts[1] + "00")[:2])
+	}
+	return n*100 + frac
 }

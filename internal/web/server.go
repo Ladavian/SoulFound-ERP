@@ -410,6 +410,7 @@ func (s *Server) routes() {
 	m.Handle("GET /markets/{id}/pos", s.guard(PermMarketView, s.handleMarketPOS))
 	m.Handle("POST /markets/{id}/records", s.guard(PermMarketManage, s.handleAddRecord))
 	m.Handle("POST /markets/{id}/records/{rid}", s.guard(PermMarketManage, s.handleUpdateRecord))
+	m.Handle("POST /markets/{id}/records/{rid}/correct", s.guard(PermMarketManage, s.handleCorrectSale))
 	m.Handle("POST /markets/{id}/records/{rid}/delete", s.guard(PermMarketManage, s.handleDeleteRecord))
 	m.Handle("POST /markets/{id}/scan", s.guard(PermMarketManage, s.handlePOSScan))
 	m.Handle("POST /markets/{id}/scan/bind", s.guard(PermMarketManage, s.handlePOSScanBind))

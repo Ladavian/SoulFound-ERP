@@ -77,6 +77,14 @@
 </div>
 {{end}}
 
+{{if not $settled}}
+<div class="pos-profit">
+  <span>今日销售 <b>{{money .Fees.Today.Revenue}}</b></span>
+  {{if .Fees.Current}}<span>当前扣点 <b>{{.Fees.Current}}</b></span>{{end}}
+  <span>今日扣点 {{money .Fees.Today.Fees}}</span><span>线上应结 {{money .Fees.Today.Due}}</span>
+  <a href="/markets/{{$m.ID}}#market-fees">{{if $canManage}}调整扣点{{else}}查看费用{{end}}</a>
+</div>
+{{end}}
 {{if .ScanNotice}}
 <div data-scan-result role="status" class="alert alert--success">{{template "icon" "check"}}<div class="alert__body">{{.ScanNotice}}</div></div>
 {{end}}
@@ -162,6 +170,7 @@
       <input class="input" id="manual-price" name="unit_price" type="text" inputmode="decimal" value=""
              placeholder="默认按售价" autocomplete="off">
     </div>
+    <label class="field">补录时间（北京时间，留空为现在）<input type="datetime-local" class="input" name="occurred_at"></label>
     <button class="btn btn--primary manual-out__submit" type="submit">
       {{template "icon" "check"}}<span>确认出库</span>
     </button>
@@ -277,7 +286,8 @@
 {{/* ---------------- 最近流水 ---------------- */}}
 <div class="card">
   <div class="card__head">
-    <div class="card__title">{{template "icon" "list"}} 最近记录</div>
+    <div class="card__title" id="pos-history">{{template "icon" "list"}} {{if .ShowAll}}全部流水{{else}}最近记录{{end}}</div>
+    {{if .HasHistory}}{{if .ShowAll}}<a href="/markets/{{$m.ID}}/pos#pos-history">最近 30 条</a>{{else}}<a href="/markets/{{$m.ID}}/pos?history=all#pos-history">查看全部流水</a>{{end}}{{end}}
     <div class="card__actions">
       <span class="muted">共 {{$s.Orders}} 单 · 售出 {{$s.SoldQty}} 瓶</span>
     </div>
@@ -300,7 +310,7 @@
         <tbody>
           {{range .Records}}
           <tr>
-            <td class="muted" data-label="时间">{{.Clock}} · #{{.ID}}</td>
+            <td class="muted" data-label="时间">{{.DateClock}} · #{{.ID}}</td>
             <td class="row-cell--main">{{.ProductName}}</td>
             <td data-label="类型">
               {{if .IsSale}}<span class="badge badge--ok">{{.KindLabel}}</span>
@@ -308,6 +318,7 @@
               {{else if eq .Kind "tasting"}}<span class="badge">{{.KindLabel}}</span>
               {{else if eq .Kind "gift"}}<span class="badge badge--info">{{.KindLabel}}</span>
               {{else}}<span class="badge badge--warn">{{.KindLabel}}</span>{{end}}
+              {{if .IsSummary}}<span class="badge badge--warn">汇总录入</span>{{end}}
               {{if .FromScan}}<span class="badge badge--muted">{{template "icon" "scan"}}</span>{{end}}
             </td>
             <td class="num" data-label="数量">{{.Qty}}</td>
@@ -315,6 +326,23 @@
             <td class="muted" data-label="备注">{{.Note}}</td>
             <td class="actions-col">
               {{if and $canManage (not $settled)}}
+              {{if .IsSale}}
+              <details class="sale-correction">
+                <summary>调整{{if .IsSummary}} / 拆分{{end}}</summary>
+                <form hx-post="/markets/{{$m.ID}}/records/{{.ID}}/correct{{if $.ShowAll}}?history=all{{end}}" hx-target="#pos-panel" hx-swap="innerHTML">
+                  <input type="hidden" name="revision" value="{{.Revision}}">
+                  <label>北京时间<input class="input" type="datetime-local" name="occurred_at" value="{{.LocalMinute}}" required></label>
+                  {{if .IsSummary}}<label>拆出数量（留空整笔改时间）<input class="input" name="split" inputmode="decimal" placeholder="原数量 {{.Qty}}"></label>
+                  <span class="tiny muted">优惠按数量分摊，剩余部分保留原时间。</span>{{end}}
+                  <button class="btn btn--sm" type="submit">保存时间</button>
+                </form>
+                <form hx-post="/markets/{{$m.ID}}/records/{{.ID}}/correct{{if $.ShowAll}}?history=all{{end}}" hx-target="#pos-panel" hx-swap="innerHTML" hx-confirm="确认已向顾客退款？此操作仅记账，不退货、不发起转账。">
+                  <input type="hidden" name="revision" value="{{.Revision}}">
+                  <label>仅退款金额（不退货）<input class="input" name="refund" inputmode="decimal" required></label>
+                  <button class="btn btn--sm" type="submit">登记退款</button>
+                </form>
+              </details>
+              {{end}}
               <button class="btn btn--sm btn--danger" type="button"
                       hx-post="/markets/{{$m.ID}}/records/{{.ID}}/delete"
                       hx-confirm="撤销这一笔？撤销后数量会同步减少。"

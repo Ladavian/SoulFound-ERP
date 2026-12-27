@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"sort"
 	"strings"
 	"time"
 
@@ -557,32 +558,54 @@ func (s *Service) DeleteMarketItemRow(ctx context.Context, marketID, itemID int6
 
 // SaveMarketExpenses 覆盖保存市集费用。
 func (s *Service) SaveMarketExpenses(ctx context.Context, marketID int64, expenses []model.MarketExpense, user *model.User) error {
+	return s.SaveMarketExpensesVersion(ctx, marketID, expenses, user, "")
+}
+func (s *Service) SaveMarketExpensesVersion(ctx context.Context, marketID int64, expenses []model.MarketExpense, user *model.User, version string) error {
 	clean := make([]model.MarketExpense, 0, len(expenses))
 	for _, e := range expenses {
 		// 计算方式要先规整：扣点类费用的 Amount 本来就是 0，
 		// 不能因为"金额为 0 且没备注"被当成空行丢掉。
-		calc := model.ExpenseCalcFixed
-		if e.Calc == model.ExpenseCalcPercent {
-			calc = model.ExpenseCalcPercent
-		}
-		if calc == model.ExpenseCalcFixed && e.Amount == 0 && strings.TrimSpace(e.Note) == "" {
-			continue
-		}
-		if e.Amount < 0 {
-			return UserErrf("费用金额不能为负数")
-		}
-		if calc == model.ExpenseCalcPercent {
-			if e.Rate <= 0 || e.Rate > 10000 {
-				return UserErrf("按销售额扣点的比例应在 0-100 之间")
+		calc := e.Calc
+		switch calc {
+		case "", model.ExpenseCalcFixed:
+			calc = model.ExpenseCalcFixed
+			if e.Amount == 0 && strings.TrimSpace(e.Note) == "" {
+				continue
 			}
-		} else if e.Rate < 0 {
-			return UserErrf("费用比例不能为负数")
+			if e.Amount < 0 {
+				return UserErrf("费用金额不能为负数")
+			}
+			e.Rate = 0
+		case model.ExpenseCalcPercent, model.ExpenseCalcTimed:
+			if e.Rate < 0 || e.Rate > 10000 || (!e.Timed() && e.Rate == 0) {
+				return UserErrf("请填写有效的扣点比例")
+			}
+			if e.Timed() {
+				if len(e.Changes) == 0 {
+					return UserErrf("请添加调点时间和新比例，或改用统一扣点")
+				}
+				e.Changes = append([]model.FeeChange(nil), e.Changes...)
+				sort.Slice(e.Changes, func(i, j int) bool { return e.Changes[i].Start < e.Changes[j].Start })
+				for i, c := range e.Changes {
+					if _, err := time.Parse(model.MarketMinute, c.Start); err != nil || c.Rate < 0 || c.Rate > 10000 {
+						return UserErrf("调点时间或比例不正确")
+					}
+					if i > 0 && e.Changes[i-1].Start == c.Start {
+						return UserErrf("同一笔费用不能在同一时间设置两次扣点")
+					}
+				}
+			}
+		default:
+			return UserErrf("不支持的费用计算方式")
+		}
+		if !e.Timed() {
+			e.Changes = nil
 		}
 		if _, ok := model.ExpenseCategoryLabels[e.Category]; !ok {
 			e.Category = model.ExpenseOther
 		}
 		amount := e.Amount
-		if calc == model.ExpenseCalcPercent {
+		if e.IsPercent() {
 			amount = 0 // 扣点金额由销售额算出，不存固定值
 		}
 		clean = append(clean, model.MarketExpense{
@@ -590,6 +613,7 @@ func (s *Service) SaveMarketExpenses(ctx context.Context, marketID int64, expens
 			Amount:   amount,
 			Calc:     calc,
 			Rate:     e.Rate,
+			Changes:  e.Changes,
 			Note:     strings.TrimSpace(e.Note),
 		})
 	}
@@ -604,24 +628,70 @@ func (s *Service) SaveMarketExpenses(ctx context.Context, marketID int64, expens
 		if st == model.MarketSettled {
 			return UserErrf("已结算的市集不能修改费用，请先「撤销结算」")
 		}
-		return s.Store.ReplaceMarketExpenses(ctx, tx, marketID, clean)
+		var dateStart, dateEnd string
+		if err := tx.QueryRowContext(ctx, "SELECT start_date,end_date FROM markets WHERE id=?", marketID).Scan(&dateStart, &dateEnd); err != nil {
+			return err
+		}
+		for _, e := range clean {
+			for _, c := range e.Changes {
+				if c.Start[:10] < dateStart || c.Start[:10] > dateEnd {
+					return UserErrf("调点日期应在市集期间（%s 至 %s），如活动延期请先修改结束日期", dateStart, dateEnd)
+				}
+			}
+		}
+		if version != "" {
+			current, err := s.Store.MarketExpensesTx(ctx, tx, marketID)
+			if err != nil {
+				return err
+			}
+			if version == "legacy" {
+				for _, e := range current {
+					if e.Timed() {
+						return UserErrf("该市集已有分时段扣点，请刷新页面后再编辑")
+					}
+				}
+			} else if version != model.FeeVersion(current) {
+				return UserErrf("费用已在其他页面修改，请刷新后核对再保存")
+			}
+		}
+		if err := s.Store.ReplaceMarketExpenses(ctx, tx, marketID, clean); err != nil {
+			return err
+		}
+		if err := s.refreshFeesTx(ctx, tx, marketID); err != nil {
+			return err
+		}
+		var rules []string
+		for _, e := range clean {
+			if e.IsPercent() {
+				rules = append(rules, e.CategoryLabel()+" "+e.Breakdown())
+			}
+		}
+		return s.Store.Log(ctx, tx, user, "修改市集费用", "market", &marketID, strings.Join(rules, "；"))
 	})
+	return err
+}
+
+func (s *Service) refreshFeesTx(ctx context.Context, tx *sql.Tx, marketID int64) error {
+	items, err := s.Store.MarketItemsTx(ctx, tx, marketID)
 	if err != nil {
 		return err
 	}
-	return s.RefreshMarketTotals(ctx, marketID)
-}
-
-// RefreshMarketTotals 重新计算并缓存市集损益（列表排序与快照用）。
-func (s *Service) RefreshMarketTotals(ctx context.Context, marketID int64) error {
-	m, err := s.Store.MarketByID(ctx, marketID)
-	if err != nil || m == nil {
+	expenses, err := s.Store.MarketExpensesTx(ctx, tx, marketID)
+	if err != nil {
 		return err
 	}
-	totals := m.Totals()
-	return s.Store.Tx(ctx, func(tx *sql.Tx) error {
-		return s.Store.SaveMarketTotals(ctx, tx, marketID, totals)
-	})
+	records, err := s.Store.MarketRecordsTx(ctx, tx, marketID)
+	if err != nil {
+		return err
+	}
+	if err := model.ValidateFeeHistory(expenses, items, records); err != nil {
+		return UserErrf("%s", err)
+	}
+	return s.Store.SaveMarketTotals(ctx, tx, marketID, model.ComputeTotals(items, expenses, records))
+}
+
+func (s *Service) RefreshMarketTotals(ctx context.Context, marketID int64) error {
+	return s.Store.Tx(ctx, func(tx *sql.Tx) error { return s.refreshFeesTx(ctx, tx, marketID) })
 }
 
 // PostMarketCarry 市集备货出库：把带走的货从仓库扣掉。
@@ -825,6 +895,9 @@ func (s *Service) SettleMarket(ctx context.Context, marketID int64, user *model.
 		records, err := s.Store.MarketRecordsTx(ctx, tx, marketID)
 		if err != nil {
 			return err
+		}
+		if err := model.ValidateFeeHistory(m.Expenses, items, records); err != nil {
+			return UserErrf("%s", err)
 		}
 		totals := model.ComputeTotals(items, m.Expenses, records)
 		if err := s.Store.MarkMarketSettled(ctx, tx, marketID, store.Now(), userID, totals); err != nil {

@@ -2303,3 +2303,28 @@ tr:nth-child(3) .rank-badge { background: var(--ice-100); border-color: var(--ic
   .import-form .btn { width: 100%; }
   .billing-filter .pick { min-height: 40px; display: inline-flex; align-items: center; }
 }
+
+#market-fees, #fee-days { scroll-margin-top: calc(var(--safe-t) + var(--topbar-h) + 14px); }
+.fee-editor, .fee-day { border-top: 1px solid var(--line); padding: 14px 0; }
+.fee-fields, .fee-change { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 148px), 1fr)); gap: 10px; align-items: end; }
+.fee-fields label, .fee-change label { display: grid; gap: 5px; min-width: 0; font-size: 13px; color: var(--text-2); }
+.fee-editor :is(input,select) { min-width: 0; width: 100%; max-width: 100%; }
+.fee-editor[data-mode=fixed] .fee-percent,
+.fee-editor:not([data-mode=fixed]) .fee-fixed,
+.fee-editor:not([data-mode=timed]) .fee-timed { display:none; }
+.fee-change { grid-template-columns: minmax(200px, 2fr) minmax(105px, 1fr) auto; margin-bottom: 10px; }
+.fee-actions { display: flex; flex-wrap: wrap; justify-content: space-between; align-items:center; gap:8px; margin-top:12px; }
+.fee-day summary { cursor:pointer; font-weight:600; overflow-wrap:anywhere; }
+@media (max-width: 600px) {
+  .fee-change { grid-template-columns: minmax(0, 1fr) auto; padding:10px; background:var(--surface-2); border-radius:10px; }
+  .fee-change label:first-child { grid-column: 1/-1; }
+  .fee-editor .btn, .fee-change .input { min-height:44px; }
+}
+.sale-correction { white-space:normal; text-align:left; min-width:0; max-width:100%; }
+.sale-correction summary { cursor:pointer; padding:9px 0; }
+.sale-correction form { display:grid; grid-template-columns:minmax(0,1fr); gap:8px; padding-block:10px; width:15rem; max-width:100%; border-top:1px solid var(--line); }
+.sale-correction .input { min-width:0; max-width:100%; }
+@media (max-width:900px) {
+  .actions-col:has(.sale-correction[open]) { flex-wrap:wrap; }
+  .sale-correction[open] { width:100%; }
+}

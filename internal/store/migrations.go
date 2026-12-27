@@ -524,4 +524,5 @@ var migrations = []string{
  record_id INTEGER NOT NULL,
  PRIMARY KEY(market_id,request_id)
  );`,
+	`ALTER TABLE market_expenses ADD COLUMN fee_changes TEXT NOT NULL DEFAULT '[]';`,
 }

@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"strings"
 
@@ -216,7 +217,7 @@ func (s *Store) MarketExpenses(ctx context.Context, marketID int64) ([]model.Mar
 
 func (s *Store) MarketExpensesTx(ctx context.Context, tx DBTX, marketID int64) ([]model.MarketExpense, error) {
 	rows, err := tx.QueryContext(ctx,
-		`SELECT id, market_id, category, amount, calc, rate, note FROM market_expenses
+		`SELECT id, market_id, category, amount, calc, rate, note, fee_changes FROM market_expenses
 		 WHERE market_id = ? ORDER BY id`, marketID)
 	if err != nil {
 		return nil, err
@@ -226,7 +227,11 @@ func (s *Store) MarketExpensesTx(ctx context.Context, tx DBTX, marketID int64) (
 	var out []model.MarketExpense
 	for rows.Next() {
 		var e model.MarketExpense
-		if err := rows.Scan(&e.ID, &e.MarketID, &e.Category, &e.Amount, &e.Calc, &e.Rate, &e.Note); err != nil {
+		var raw string
+		if err := rows.Scan(&e.ID, &e.MarketID, &e.Category, &e.Amount, &e.Calc, &e.Rate, &e.Note, &raw); err != nil {
+			return nil, err
+		}
+		if err := json.Unmarshal([]byte(raw), &e.Changes); err != nil {
 			return nil, err
 		}
 		out = append(out, e)
@@ -245,7 +250,7 @@ func (s *Store) attachMarketExpenses(ctx context.Context, list []model.Market) e
 		index[list[i].ID] = i
 	}
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT id, market_id, category, amount, calc, rate, note FROM market_expenses
+		`SELECT id, market_id, category, amount, calc, rate, note, fee_changes FROM market_expenses
 		 WHERE market_id IN (`+placeholders(len(ids))+`) ORDER BY id`, idArgs(ids)...)
 	if err != nil {
 		return err
@@ -254,7 +259,11 @@ func (s *Store) attachMarketExpenses(ctx context.Context, list []model.Market) e
 
 	for rows.Next() {
 		var e model.MarketExpense
-		if err := rows.Scan(&e.ID, &e.MarketID, &e.Category, &e.Amount, &e.Calc, &e.Rate, &e.Note); err != nil {
+		var raw string
+		if err := rows.Scan(&e.ID, &e.MarketID, &e.Category, &e.Amount, &e.Calc, &e.Rate, &e.Note, &raw); err != nil {
+			return err
+		}
+		if err := json.Unmarshal([]byte(raw), &e.Changes); err != nil {
 			return err
 		}
 		if i, ok := index[e.MarketID]; ok {
@@ -455,10 +464,14 @@ func (s *Store) ReplaceMarketExpenses(ctx context.Context, tx DBTX, marketID int
 		return err
 	}
 	for _, e := range list {
+		raw, err := json.Marshal(e.Changes)
+		if err != nil {
+			return err
+		}
 		if _, err := tx.ExecContext(ctx,
-			`INSERT INTO market_expenses(market_id, category, amount, calc, rate, note)
-			 VALUES (?, ?, ?, ?, ?, ?)`,
-			marketID, e.Category, int64(e.Amount), calcOrDefault(e.Calc), e.Rate, e.Note); err != nil {
+			`INSERT INTO market_expenses(market_id, category, amount, calc, rate, note,fee_changes)
+			 VALUES (?, ?, ?, ?, ?, ?,?)`,
+			marketID, e.Category, int64(e.Amount), calcOrDefault(e.Calc), e.Rate, e.Note, string(raw)); err != nil {
 			return err
 		}
 	}
@@ -484,6 +497,9 @@ func (s *Store) CountMarkets(ctx context.Context) (total int, settled int, err e
 
 // calcOrDefault 费用计算方式缺省为一口价。
 func calcOrDefault(calc string) string {
+	if calc == model.ExpenseCalcTimed {
+		return calc
+	}
 	if calc == model.ExpenseCalcPercent {
 		return model.ExpenseCalcPercent
 	}
