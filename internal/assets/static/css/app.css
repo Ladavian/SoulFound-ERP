@@ -2337,3 +2337,60 @@ tr:nth-child(3) .rank-badge { background: var(--ice-100); border-color: var(--ic
   .market-profit table.data td.num { white-space:normal; overflow-wrap:anywhere; }
   .market-profit td.span-2 { border-top:1px solid var(--line); padding-top:8px; font-size:16px; }
 }
+
+/* 市集详情按照可用宽度切换核算表与单品卡片。 */
+.ms-panel { container-type:inline-size; min-width:0; font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
+.ms-panel [id] { scroll-margin-top:calc(var(--safe-t) + var(--topbar-h) + 14px); }
+.ms-panel small,.ms-help { display:block; font-size:12px; line-height:1.6; color:var(--text-2); }
+.ms-panel summary { cursor:pointer; }
+.ms-overview nav { gap:14px; font-size:13px; }
+.ms-metrics { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); }
+.ms-metrics > div { padding:16px; color:var(--text-2); font-size:13px; }
+.ms-metrics > div + div { border-left:1px solid var(--line); }
+.ms-metrics b { display:block; font-size:clamp(17px,2.1cqi,25px); margin:5px 0; color:var(--text); }
+.ms-metrics > div:last-child,.ms-total { background:var(--surface-2); }
+.ms-panel b.pos { color:var(--ok); }
+.ms-panel b.neg { color:var(--danger); }
+.ms-foot { border-top:1px solid var(--line); padding:12px 16px; display:flex; flex-wrap:wrap; gap:6px 22px; font-size:13px; color:var(--text-2); }
+.ms-foot b { color:var(--text); }
+.ms-row { display:grid; grid-template-columns:2.35fr repeat(4, .8fr) 1.12fr 1.12fr .96fr 1.12fr; gap:10px; padding:14px 16px; font-size:13px; text-align:right; }
+.ms-row > div { min-width:0; }
+.ms-row > div:first-child { text-align:left; }
+.ms-row + .ms-row { border-top:1px solid var(--line); }
+.ms-row small { margin-top:3px; }
+.ms-head { background:var(--surface-2); font-size:12px; color:var(--text-2); padding-block:10px; }
+.ms-plain .ms-row { grid-template-columns:2fr repeat(5,1fr); }
+.ms-total { font-weight:650; }
+.ms-help { padding:0 16px 12px; }
+.ms-help summary { padding-block:6px; }
+.ms-fees { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:24px; margin-bottom:10px; }
+.ms-fees > div > div { display:flex; justify-content:space-between; flex-wrap:wrap; gap:5px 10px; padding:9px 0; font-size:13px; }
+.ms-fees > div > div:first-child { border-bottom:1px solid var(--line); font-size:15px; padding-top:0; }
+.ms-fees span:first-child { flex:1 1 55%; }
+.ms-edit > summary { font-size:14px; padding:14px 16px; font-weight:600; color:var(--info); background:var(--surface-2); }
+@container (max-width: 940px) {
+  .ms-head { display:none; }
+  .ms-lines .ms-row:not(.ms-head) { grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px 6px; text-align:left; padding:14px; }
+  .ms-row > div:first-child { grid-column:1/-1; }
+  .ms-row > div[data-title]::before { display:block; content:attr(data-title); color:var(--text-2); font-size:12px; margin-bottom:4px; font-weight:400; }
+  .ms-lines .ms-row + .ms-row { border-top:1px solid var(--line-strong); }
+  .ms-plain .ms-row > div:last-child { grid-column:1/-1; }
+}
+@container (max-width: 700px) {
+  .ms-metrics { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .ms-fees { grid-template-columns:1fr; gap:16px; }
+  .ms-metrics > div { padding:10px 12px; border-bottom:1px solid var(--line); }
+  .ms-metrics > div:nth-child(odd) { border-left:0; }
+  .ms-metrics > div:last-child { grid-column:1/-1; border-bottom:0; display:flex; align-items:center; gap:6px 12px; flex-wrap:wrap; }
+  .ms-overview nav { margin:0; width:100%; gap:8px 14px; }
+  .ms-overview nav a { padding-block:5px; }
+  .ms-breakdown { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .ms-breakdown strong { grid-column:1/-1; }
+  .ms-foot { padding:10px 12px; gap:4px 12px; }
+}
+@container (max-width: 430px) {
+  .ms-lines .ms-row:not(.ms-head) { grid-template-columns:repeat(2,minmax(0,1fr)); gap:9px 14px; }
+  .ms-row > div[data-title] { display:flex; flex-wrap:wrap; gap:2px 6px; justify-content:space-between; }
+  .ms-row > div[data-title] small { margin:0; width:100%; text-align:right; }
+  .ms-row > div:nth-child(6),.ms-row > div:nth-child(7) { border-top:1px solid var(--line); padding-top:8px; }
+}

@@ -213,6 +213,8 @@ func (s *Server) marketPanelData(r *http.Request, marketID int64) (map[string]an
 	return map[string]any{
 		"Market":            m,
 		"Profits":           m.ProductProfits(),
+		"EntryOpen":         strings.Contains(r.URL.Path, "/items"),
+		"FeesOpen":          strings.HasSuffix(r.URL.Path, "/expenses"),
 		"Totals":            m.Totals(),
 		"AvailableProducts": available,
 		"Shortages":         shortages,
@@ -364,7 +366,7 @@ func (s *Server) handleMarketItemUpdate(w http.ResponseWriter, r *http.Request) 
 				m.Items[i].Note = up.Note
 			}
 		}
-		panel["Totals"] = m.Totals()
+		// 录入失败时保留草稿，不让未保存的数量改变损益汇总。
 	}
 	panel["RowError"] = msg
 	panel["RowErrorID"] = itemID
