@@ -298,6 +298,8 @@ func (s *Service) ExportMarketDetail(ctx context.Context, marketID int64) ([]byt
 	totals := m.Totals()
 
 	fees := m.FeeReport()
+	profits := m.ProductProfits()
+	total := profits.Total
 	overviewCols := []Column{{"项目", 22, false}, {"数值", 20, false}}
 	overview := [][]any{
 		{"单据号", m.Code},
@@ -311,11 +313,17 @@ func (s *Service) ExportMarketDetail(ctx context.Context, marketID int64) ([]byt
 		{"试饮瓶数", m.TastingQty()},
 		{"销售瓶数", m.SoldQty()},
 		{"试饮带动倍数", round2(m.ConversionRate())},
-		{"销售额", totals.Revenue}, {"线上销售", totals.FeeBase}, {"现金销售", totals.CashRevenue()}, {"比例扣点", fees.Fees}, {"线上应结（未扣固定费）", fees.Due},
-		{"售出成本", totals.CogsSold},
-		{"试饮成本", totals.TastingCost},
-		{"赠送损耗成本", totals.LossCost},
-		{"活动费用", totals.ExpenseCost},
+		{"销售实收", totals.Revenue}, {"线上销售", totals.FeeBase}, {"现金销售", totals.CashRevenue()},
+		{"产品成本合计", total.Consumption()},
+		{"　销售成本", total.Cogs()},
+		{"　试饮成本", total.TastingCost()},
+		{"　赠送成本", total.GiftCost},
+		{"　损耗成本", total.DamageCost},
+		{"销售平台成本", total.Fees},
+		{"线上应结（未扣固定费）", totals.FeeBase - total.Fees},
+		{"单品利润合计", total.NetProfit()},
+		{"其他成本", profits.Fixed},
+		{"总成本", totals.TotalCost()},
 		{"毛利", totals.GrossProfit()},
 		{"毛利率%", round2(totals.GrossMargin())},
 		{"净利润", totals.NetProfit},
@@ -329,30 +337,36 @@ func (s *Service) ExportMarketDetail(ctx context.Context, marketID int64) ([]byt
 		{"带去", 8, false}, {"试饮", 8, false}, {"销售", 8, false}, {"赠送", 8, false},
 		{"损耗", 8, false}, {"本场售价", 12, true}, {"优惠", 10, true}, {"销售额", 12, true},
 		{"单位成本", 12, true}, {"售出成本", 12, true}, {"试饮成本", 12, true},
-		{"赠送损耗成本", 12, true}, {"单品利润（未扣固定费）", 23, true}, {"试饮带动倍数", 12, false}, {"扣点", 12, true}, {"毛利", 12, true}, {"实收均价", 12, true}, {"成本来源", 22, false},
+		{"赠送损耗成本", 12, true}, {"单品利润（未扣固定费）", 23, true}, {"试饮带动倍数", 12, false}, {"扣点", 12, true}, {"毛利", 12, true}, {"实收均价", 12, true}, {"成本来源", 22, false}, {"赠送成本", 14, true}, {"损耗成本", 14, true}, {"产品成本合计", 16, true}, {"出库合计", 12, false},
 	}
 	itemRows := make([][]any, 0, len(m.Items))
-	for _, it := range m.ProductProfits().Rows {
+	for _, it := range profits.Rows {
 		itemRows = append(itemRows, []any{
 			it.ProductSKU, it.ProductName, it.Category,
 			it.CarriedQty, it.TastingQty, it.SoldQty, it.GiftQty, it.LossQty,
 			it.UnitPrice, it.DiscountAmt, it.Revenue(), it.CostBasis(),
-			it.Cogs(), it.TastingCost(), it.LossCost(), it.NetProfit(), round2(it.Conversion()), it.Fees, it.GrossProfit(), it.EffectivePrice(), it.CostSource(),
+			it.Cogs(), it.TastingCost(), it.LossCost(), it.NetProfit(), round2(it.Conversion()), it.Fees, it.GrossProfit(), it.EffectivePrice(), it.CostSource(), it.GiftCost, it.DamageCost, it.Consumption(), it.OutQty(),
 		})
 	}
 
+	itemRows = append(itemRows, []any{"合计", "", "", total.CarriedQty, total.TastingQty, total.SoldQty, total.GiftQty, total.LossQty, "", total.DiscountAmt, total.Revenue(), "", total.Cogs(), total.TastingCost(), total.LossCost(), total.NetProfit(), "", total.Fees, total.GrossProfit(), "", "", total.GiftCost, total.DamageCost, total.Consumption(), total.OutQty()})
 	expenseCols := []Column{
 		{"费用类别", 14, false}, {"计算方式", 14, false}, {"比例及生效时间", 40, false},
-		{"本场实际", 12, true}, {"备注", 30, false},
+		{"本场实际", 12, true}, {"备注", 30, false}, {"成本分类", 18, false},
 	}
 	expenseRows := make([][]any, 0, len(m.Expenses))
 	for _, e := range m.Expenses {
+		group := "其他成本"
+		if e.IsPercent() {
+			group = "销售平台成本"
+		}
 		expenseRows = append(expenseRows, []any{
 			e.CategoryLabel(), e.CalcLabel(), e.Breakdown(),
-			m.ExpenseActual(e), e.Note,
+			e.Charge(totals.FeeBase, m.Records), e.Note, group,
 		})
 	}
 
+	expenseRows = append(expenseRows, []any{"合计", "", "", totals.ExpenseCost, "", ""})
 	var daily, periods [][]any
 	for _, d := range fees.Days {
 		daily = append(daily, []any{d.Date, d.Sold, d.Online, d.Cash, d.Revenue(), d.Fees, d.Due(), d.Contribution()})

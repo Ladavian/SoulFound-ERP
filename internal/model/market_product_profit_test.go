@@ -25,3 +25,27 @@ func TestMarketProductCostsAndTimedCommission(t *testing.T) {
 		t.Fatal("无逐笔流水的历史活动口径错误")
 	}
 }
+
+func TestMarketSummaryCostGroups(t *testing.T) {
+	M, Q := MustMoney, QtyFromInt
+	m := Market{Items: []MarketItem{
+		{ProductID: 1, CostPrice: M("45.1234"), UnitPrice: M("100"), SoldQty: Q(2), TastingQty: Q(1), GiftQty: Q(1)},
+		{ProductID: 2, CostPrice: M("7"), UnitPrice: M("60"), SoldQty: Q(1), LossQty: Q(2)},
+	}, Expenses: []MarketExpense{{Calc: ExpenseCalcPercent, Rate: 1000}, {Calc: ExpenseCalcFixed, Amount: M("35")}}}
+	for _, live := range []bool{false, true} {
+		if live {
+			for _, it := range m.Items {
+				for kind, qty := range map[string]Qty{RecordSale: it.SoldQty, RecordTasting: it.TastingQty, RecordGift: it.GiftQty, RecordLoss: it.LossQty} {
+					if qty > 0 {
+						m.Records = append(m.Records, MarketRecord{ProductID: it.ProductID, Kind: kind, Qty: qty, UnitPrice: it.UnitPrice, CostPrice: it.CostPrice, Payment: PaymentOnline})
+					}
+				}
+			}
+		}
+		p := m.ProductProfits()
+		v := p.Total
+		if v.SoldQty != Q(3) || v.TastingQty != Q(1) || v.GiftQty != Q(1) || v.LossQty != Q(2) || v.OutQty() != Q(7) || v.SoldCost != M("97.2468") || v.SampleCost != M("45.1234") || v.GiftCost != M("45.1234") || v.DamageCost != M("14") || v.Consumption() != M("201.4936") || v.Fees != M("26") || p.Fixed != M("35") || v.NetProfit()-p.Fixed != M("-2.4936") || v.NetProfit()-p.Fixed != m.Totals().NetProfit {
+			t.Fatalf("逐笔 %v, 产品合计 %+v", live, v)
+		}
+	}
+}

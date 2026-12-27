@@ -82,6 +82,13 @@ func TestMarketCustomPriceAndProfit(t *testing.T) {
 					t.Errorf("%s %d 缺少 %s", page, code, mark)
 				}
 			}
+			if page == path {
+				for _, label := range []string{"产品明细 · 1 款", "销售成本 ¥160.00", "试饮成本 ¥40.00", "销售平台成本<b>¥60.00", "其他成本<b>¥50.00", "总成本 <b>¥310.00", "单品利润合计 <b>¥550.00", "本场净利润 <b>¥500.00", "线上应结 <b>¥540.00"} {
+					if !strings.Contains(body, label) {
+						t.Errorf("结算状态 %v，详情缺少 %s", locked, label)
+					}
+				}
+			}
 			checkControls(t, page, body)
 		}
 	}
@@ -99,7 +106,7 @@ func TestMarketCustomPriceAndProfit(t *testing.T) {
 	f, err := excelize.OpenReader(bytes.NewReader(data))
 	must(err)
 	defer f.Close()
-	for k, want := range map[string]string{"K2": "810", "L2": "40", "P2": "550", "R2": "60"} {
+	for k, want := range map[string]string{"K2": "810", "L2": "40", "P2": "550", "R2": "60", "A3": "合计", "K3": "810", "M3": "160", "N3": "40", "P3": "550", "R3": "60", "X3": "200", "Y3": "5"} {
 		got, e := f.GetCellValue("产品销售明细", k, excelize.Options{RawCellValue: true})
 		must(e)
 		if got != want {

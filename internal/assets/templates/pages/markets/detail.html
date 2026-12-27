@@ -14,7 +14,6 @@
     </div>
   </div>
   <div class="page-head__actions">
-    {{if and $showCost $m.Items}}<a class="btn" href="#product-profits">单品利润</a>{{end}}
     <a class="btn" href="/markets">{{template "icon" "back"}}<span>市集列表</span></a>
     {{if not $m.IsSettled}}<a class="btn btn--primary" href="/markets/{{$m.ID}}/pos">{{template "icon" "cart"}}<span>打开收银台</span></a>{{end}}
     {{if and .CanManage (not $m.IsSettled)}}<a class="btn" href="/markets/{{$m.ID}}/edit">{{template "icon" "edit"}}<span>编辑信息</span></a>{{end}}
@@ -22,16 +21,15 @@
   </div>
 </div>
 
-{{if $m.IsSettled}}
-<div class="alert alert--success">
-  {{template "icon" "check"}}
-  <div class="alert__body">
-    <div class="alert__title">本场已结算</div>
-    {{if $showCost}}库存已按结算时的加权平均成本扣减，成本与利润已经锁定{{else}}本场数据已锁定，库存已按试饮、销售、赠送与损耗扣减{{end}}（结算时间 {{datetime $m.SettledAt}}{{if $m.SettledByName}}，操作人 {{$m.SettledByName}}{{end}}）。
-    如需修改试饮或销售数量，请先撤销结算。
-  </div>
-</div>
-{{else}}
+{{template "market_panel" .}}
+{{end}}
+
+
+{{/* ============================ 实时面板（HTMX 局部刷新区域） ============================ */}}
+{{define "market_panel"}}
+{{$m := .Market}}
+{{$showCost := .ShowCost}}
+<div id="market-panel" class="ms-panel">
   {{if .Shortages}}
   <div class="alert alert--error">
     {{template "icon" "alert"}}
@@ -44,83 +42,47 @@
     </div>
   </div>
   {{end}}
-  {{if and $showCost $m.Items}}
-  <div class="alert alert--info">
-    {{template "icon" "info"}}
-    <div class="alert__body">
-      市集优先按产品档案的<strong>参考成本价</strong>估算利润，未填时暂用库存均价。点「结算本场市集」后会锁定成本快照并扣减库存。
-    </div>
-  </div>
-  {{end}}
-{{end}}
-
-{{if .CanSettle}}
-<div class="card">
-  <div class="card__body" style="display:flex;gap:12px;align-items:center;flex-wrap:wrap">
-    {{if $m.IsSettled}}
-      <div class="text-2 small" style="flex:1">撤销结算会删除本场产生的库存流水，并按剩余流水重算受影响产品的加权平均成本。</div>
-      {{template "confirm_form" (dict "Action" (printf "/markets/%d/unsettle" $m.ID) "Message" "确定撤销结算？库存将回滚，市集重新变为可编辑状态。" "Class" "" "Icon" "refresh" "Label" "撤销结算")}}
-    {{else}}
-      {{/* 计划中 ⇄ 进行中：以前只有接口没有入口，市集会一直挂着状态改不了 */}}
-      <div class="row-gap">
-        <div class="text-2 small" style="flex:1">
-          <strong>现场状态</strong>：
-          {{if eq $m.Status "planned"}}还没开始（计划中）—— 到了现场点右侧按钮切换成「进行中」，收银台才好记单。
-          {{else}}正在现场（进行中）—— 卖完了记得结算，结算后库存才会扣减。{{end}}
-        </div>
-        <form method="post" action="/markets/{{$m.ID}}/status" class="inline">
-          {{if eq $m.Status "planned"}}
-          <input type="hidden" name="status" value="{{.OngoingStatus}}">
-          <button class="btn btn--primary" type="submit">{{template "icon" "play"}}<span>开始（切换为进行中）</span></button>
-          {{else}}
-          <input type="hidden" name="status" value="{{.PlannedStatus}}">
-          <button class="btn" type="submit">{{template "icon" "refresh"}}<span>改回计划中</span></button>
-          {{end}}
-        </form>
-      </div>
-      <div class="divider"></div>
-      <div class="text-2 small" style="flex:1">确认数量无误后结算：系统会扣减库存（试饮 + 销售 + 赠送 + 损耗），并把本场利润写入报表。</div>
-      <form method="post" action="/markets/{{$m.ID}}/settle" onsubmit="return confirm('确认结算本场市集？结算后库存会立即扣减。')">
-        <button class="btn btn--primary btn--lg" type="submit">{{template "icon" "check"}}<span>结算本场市集</span></button>
-      </form>
-    {{end}}
-  </div>
-</div>
-{{end}}
-
-{{template "market_panel" .}}
-{{end}}
-
-
-{{/* ============================ 实时面板（HTMX 局部刷新区域） ============================ */}}
-{{define "market_panel"}}
-{{$m := .Market}}
-{{$showCost := .ShowCost}}
-<div class="grid grid--sidebar" id="market-panel">
-  <div>
     {{if .RowError}}
     <div class="alert alert--error">
       {{template "icon" "alert"}}
       <div class="alert__body"><div class="alert__title">没有保存成功</div>{{.RowError}}</div>
     </div>
     {{end}}
+    {{$t := .Profits.Total}}
+    <section class="card ms-overview">
+      <div class="card__head">
+        <strong>{{if $showCost}}本场损益{{else}}本场数据{{end}}</strong>
+        <span class="badge badge--muted">{{if $m.IsSettled}}已结算{{else}}实时预估{{end}}</span>
+        <nav class="card__actions"><a href="#product-profits">产品明细</a><a href="#market-fees">费用明细</a>{{if .Fees.Days}}<a href="#fee-days">每日结算</a>{{end}}{{if and .CanManage (not $m.IsSettled)}}<a href="#market-entry">产品录入</a>{{end}}{{if .CanSettle}}<a href="#market-actions">结算管理</a>{{end}}</nav>
+      </div>
+      {{if $showCost}}
+      <div class="ms-metrics">
+        <div>销售实收<b>{{money .Totals.Revenue}}</b><small>已扣优惠及退款</small></div>
+        <div>产品成本<b>{{money $t.Consumption}}</b><small>出库合计 {{$t.OutQty}}</small></div>
+        <div>销售平台成本<b>{{money $t.Fees}}</b><small>线上销售扣点</small></div>
+        <div>其他成本<b>{{money .Profits.Fixed}}</b><small>固定费用</small></div>
+        <div>本场净利润<b class="{{if .Totals.NetProfit.IsNeg}}neg{{else}}pos{{end}}">{{money .Totals.NetProfit}}</b><small>净利率 {{if .Totals.Revenue.IsPos}}{{pct .Totals.NetMargin}}{{else}}—{{end}}</small></div>
+      </div>
+      <div class="ms-foot ms-breakdown"><strong>产品成本</strong><span>销售成本 {{money $t.Cogs}}</span><span>试饮成本 {{money $t.TastingCost}}</span><span>赠送成本 {{money $t.GiftCost}}</span><span>损耗成本 {{money $t.DamageCost}}</span></div>
+      <div class="ms-foot"><span>总成本 <b>{{money .Totals.TotalCost}}</b></span><span>销售毛利 {{money .Totals.GrossProfit}}</span><span>日均净利润 {{money $m.NetProfitPerDay}}</span><span>试饮带动倍数 {{if $t.TastingQty}}{{fixed 1 $t.Conversion}} ×{{else}}—{{end}}</span></div>
+      {{else}}
+      <div class="ms-foot">销售实收 {{money .Totals.Revenue}} · 销售 {{$t.SoldQty}} · 试饮 {{$t.TastingQty}} · 赠送 {{$t.GiftQty}} · 损耗 {{$t.LossQty}}</div><div class="ms-foot">你的账号看不到成本与利润</div>
+      {{end}}
+    </section>
 
-    {{if and $showCost $m.Items}}
     <section class="card market-profit" id="product-profits">
       <div class="card__head">
-        <div class="card__title">单品成本与利润</div>
-        {{if $m.IsSettled}}<span class="badge badge--ok">结算成本已锁定</span>{{else}}<span class="badge badge--muted">优先按参考成本价预估</span>{{end}}
+        <strong>产品明细 · {{len $m.Items}} 款</strong>
+        {{if $showCost}}<span class="card__sub">{{if $m.IsSettled}}结算成本已锁定{{else}}参考成本价优先{{end}} · 销售、试饮、赠送、损耗按数量和成本列示</span>{{end}}
       </div>
-      <div class="table-wrap">
-        <table class="data data--stack">
-          <thead><tr><th>产品</th><th class="num">单位成本</th><th class="num">销售实收</th><th class="num">售出成本</th><th class="num">销售毛利</th><th class="num">其他消耗</th><th class="num">扣点</th><th class="num">单品利润</th></tr></thead>
-          <tbody>
-          {{range .Profits.Rows}}
-          <tr>
-            <td class="row-cell--main"><strong>{{.ProductName}}</strong><div class="cell-sub">{{.ProductSKU}} · 售出 {{.SoldQty}} {{.UnitOrDefault}}</div></td>
-            <td class="num" data-label="单位成本"><strong>{{money4 .CostBasis}}</strong>
-              <div class="cell-sub{{if not .CostBasis}} warn{{end}}">{{.CostSource}}{{if and .HasSnapshot (not .CostBasis)}} · 零成本请核对{{end}}</div>
-              {{if and $m.IsSettled .ReferenceDiffers}}
+      {{if $m.Items}}
+      <div class="ms-lines{{if not $showCost}} ms-plain{{end}}">
+        <div class="ms-row ms-head"><div>产品 / 编码</div><div>销售</div><div>试饮</div><div>赠送</div><div>损耗</div>{{if $showCost}}<div>产品成本</div>{{end}}<div>销售实收</div>{{if $showCost}}<div>平台扣点</div><div>单品利润</div>{{end}}</div>
+        {{range .Profits.Rows}}
+        <div class="ms-row">
+          <div><strong>{{.ProductName}}</strong><small>{{.ProductSKU}} · {{if .CarriedQty}}带去 {{.CarriedQty}} · {{end}}出库 {{.OutQty}} {{.UnitOrDefault}}</small>
+            {{if $showCost}}<small>单位成本 {{money4 .CostBasis}} · {{.CostSource}}{{if and .HasSnapshot (not .CostBasis)}} · 零成本请核对{{end}}</small>
+                          {{if and $m.IsSettled .ReferenceDiffers}}
               <div class="cell-sub">现参考价 {{money4 .CostPrice}}</div>
               {{if $.CanSettle}}
               <form method="post" action="/markets/{{$m.ID}}/reference-cost" onsubmit="return confirm('确定将本场该单品的单位成本从 {{moneyInput .CostBasis}} 调整为 {{moneyInput .CostPrice}}？将重算该单品和整场利润，库存与成交价不变。')">
@@ -129,26 +91,29 @@
                 <input type="hidden" name="reference" value="{{moneyInput .CostPrice}}">
                 <button class="btn btn--sm" type="submit">按参考价校正</button>
               </form>
-              {{end}}{{end}}</td>
-            <td class="num" data-label="销售实收">{{money .Revenue}}{{if .SoldQty}}<div class="cell-sub">均价 {{money .EffectivePrice}}</div>{{end}}</td>
-            <td class="num" data-label="售出成本">{{money .Cogs}}</td>
-            <td class="num" data-label="销售毛利">{{money .GrossProfit}}</td>
-            <td class="num" data-label="其他消耗"><div>试饮 {{money .TastingCost}}</div><div class="cell-sub">赠送损耗 {{money .LossCost}}</div></td>
-            <td class="num" data-label="扣点">{{money .Fees}}</td>
-            <td class="num span-2" data-label="单品利润"><strong class="{{if .NetProfit.IsNeg}}neg{{else}}pos{{end}}">{{money .NetProfit}}</strong>
-              {{if .Revenue.IsPos}}<div class="cell-sub">利润率 {{pct .Margin}}</div>{{end}}</td>
-          </tr>
-          {{end}}
-          </tbody>
-        </table>
+              {{end}}{{end}}
+
+            {{end}}
+          </div>
+          {{template "ms_figures" (dict "P" . "Cost" $showCost)}}
+        </div>
+        {{end}}
+        <div class="ms-row ms-total"><div>合计<small>{{if $t.CarriedQty}}带去 {{$t.CarriedQty}} · {{end}}出库 {{$t.OutQty}}</small></div>
+          {{template "ms_figures" (dict "P" $t "Cost" $showCost)}}
+        </div>
       </div>
-      <div class="card__body">
-        <div class="small">单品利润合计 <strong>{{money .Profits.Contribution}}</strong> − 固定费用 {{money .Profits.Fixed}} = 本场净利润 <strong>{{money .Totals.NetProfit}}</strong></div>
-        <div class="tiny muted">按逐笔成交价扣除优惠与仅退款，再减售出成本、试饮、赠送损耗和实际扣点。固定费用只在整场扣一次。</div>
-      </div>
+      {{if $showCost}}
+      <div class="ms-foot"><span>单品利润合计 <b>{{money $t.NetProfit}}</b> − 其他成本 {{money .Profits.Fixed}} = 本场净利润 <b>{{money .Totals.NetProfit}}</b></span></div>
+      <details class="ms-help"><summary>查看成本口径</summary>
+        产品成本 = 销售成本 + 试饮成本 + 赠送成本 + 损耗成本。单品利润 = 销售实收 − 产品成本 − 平台扣点。固定费用只在整场扣一次。<br>
+        市集优先使用产品参考成本价，未填或为零时暂用库存均价。库存流水按移动加权平均成本计价。已结算场次保留快照，调整产品价格不会改写历史利润。
+      </details>
+      {{end}}
+      {{else}}<div class="card__body muted">暂无产品，录入产品或在收银台记账后会在这里汇总。</div>{{end}}
     </section>
-    {{end}}
-    <div class="card">
+{{if and .CanManage (not $m.IsSettled)}}
+<details class="card ms-edit" id="market-entry" {{if or .EntryOpen (not $m.Items)}}open{{end}}>
+<summary>添加产品 / 修改数量与售价</summary>
       <div class="card__head">
         <div class="card__title">试饮与销售录入<span class="card__sub">改动后自动保存。本场售价用于汇总录入及后续销售，已记逐笔成交价不变。</span></div>
         <div class="card__actions">
@@ -174,7 +139,7 @@
               <th class="num" style="width:74px">损耗</th>
               <th class="num" style="width:96px">本场售价</th>
               <th class="num" style="width:84px">优惠</th>
-              {{if $showCost}}<th class="num" style="width:96px">销售额</th><th class="num" style="width:96px">净贡献</th>{{end}}
+              {{if $showCost}}<th class="num" style="width:96px">销售实收</th><th class="num" style="width:96px">单品利润</th>{{end}}
               <th style="width:56px"></th>
             </tr>
           </thead>
@@ -313,15 +278,27 @@
         </div>
       </div>
       {{end}}
-    </div>
-
+</details>
+{{end}}
     <section class="card" id="market-fees">
-      <div class="card__head"><div class="card__title">活动费用</div><strong>合计 {{money .Totals.ExpenseCost}}</strong></div>
+      <div class="card__head"><div class="card__title">费用明细</div><strong>平台与其他费用合计 {{money .Totals.ExpenseCost}}</strong></div>
       <div class="card__body">
-        <div class="small">线上 {{money .Totals.FeeBase}} · 扣点 {{money .Fees.Fees}} · 线上应结 <strong>{{money .Fees.Due}}</strong></div>
-        <p class="tiny muted">现金 {{money .Totals.CashRevenue}} 不扣点。线上应结仅扣除比例费用，固定费用另计。</p>
+        <div class="ms-fees">
+          <div>
+            <div><strong>{{if $showCost}}销售平台成本{{else}}平台扣点{{end}}</strong><strong>{{money $t.Fees}}</strong></div>
+            {{range $m.Expenses}}{{if .IsPercent}}<div><span>{{.CategoryLabel}} · {{.Breakdown}}{{if .Note}} · {{.Note}}{{end}}</span><b>{{money (.Charge $.Totals.FeeBase $m.Records)}}</b></div>{{end}}{{end}}
+            <div><span>线上销售 {{money .Totals.FeeBase}}</span><span>线上应结 <b>{{money (.Totals.FeeBase.Sub $t.Fees)}}</b></span></div>
+            <small>现金 {{money .Totals.CashRevenue}} 不扣点，线上应结未扣固定费用。</small>
+          </div>
+          <div>
+            <div><strong>{{if $showCost}}其他成本{{else}}固定费用{{end}}</strong><strong>{{money .Profits.Fixed}}</strong></div>
+            {{range $m.Expenses}}{{if not .IsPercent}}<div><span>{{.CategoryLabel}}{{if .Note}} · {{.Note}}{{end}}</span><b>{{money .Amount}}</b></div>{{end}}{{end}}
+            {{if not .Profits.Fixed}}<small>本场暂无固定费用支出</small>{{end}}
+          </div>
+        </div>
         {{if .Fees.HasSummary}}<p class="small warn">含汇总补录或迁移的销售。跨日销售请先在收银台核对并拆分实际成交时间。</p>{{end}}
         {{if and .CanManage (not $m.IsSettled)}}
+        <details class="ms-edit" {{if .FeesOpen}}open{{end}}><summary>添加费用 / 调整扣点</summary>
         <form method="post" action="/markets/{{$m.ID}}/expenses" hx-post="/markets/{{$m.ID}}/expenses" hx-target="#market-panel" hx-swap="outerHTML" data-fees data-start="{{$m.StartDate}}" data-end="{{$m.EndDate}}">
           <input type="hidden" name="fee_version" value="{{.FeeVersion}}">
           <div data-expenses>
@@ -337,8 +314,8 @@
             <button class="btn btn--primary" type="submit">保存费用</button>
           </div>
         </form>
+        </details>
         {{else}}
-          {{range $m.Expenses}}<p>{{.CategoryLabel}} · {{.CalcLabel}} {{if .IsPercent}}{{.Breakdown}}{{end}} · {{money ($m.ExpenseActual .)}} {{.Note}}</p>{{end}}
           {{if $m.IsSettled}}<p class="tiny muted">已结算，调整费用前请先撤销结算。</p>{{end}}
         {{end}}
       </div>
@@ -351,10 +328,12 @@
         <details class="fee-day">
           <summary>{{$day.Date}} · 销售 {{money $day.Revenue}} · 扣点 {{money $day.Fees}}</summary>
           <p>售出 {{$day.Sold}} 瓶 · 线上 {{money $day.Online}} · 现金 {{money $day.Cash}}</p>
+          {{if $showCost}}<p>产品成本 {{money $day.Costs}}</p>{{end}}
           {{range $.Fees.Lines}}{{if eq .Date $day.Date}}<div class="small muted">{{.Category}} · {{.Start}} · {{money .Base}} × {{.Percent}} = {{money .Fee}}</div>{{end}}{{end}}
           <p>线上应结 <strong>{{money $day.Due}}</strong>{{if $showCost}} · 未扣固定费用利润 {{money $day.Contribution}}{{end}}</p>
         </details>
         {{end}}
+        <div class="ms-foot">合计 · 销售 {{money .Totals.Revenue}} · 扣点 {{money $t.Fees}} · 线上应结 {{money .Fees.Due}}{{if $showCost}} · 单品利润 {{money $t.NetProfit}}{{end}}</div>
       </div>
     </section>
     {{end}}
@@ -364,99 +343,51 @@
       <div class="card__body text-2" style="white-space:pre-wrap">{{$m.Notes}}</div>
     </div>
     {{end}}
+{{if $m.IsSettled}}
+<div class="alert alert--success">
+  {{template "icon" "check"}}
+  <div class="alert__body">
+    <div class="alert__title">本场已结算</div>
+    {{if $showCost}}库存已按结算时的加权平均成本扣减，成本与利润已经锁定{{else}}本场数据已锁定，库存已按试饮、销售、赠送与损耗扣减{{end}}（结算时间 {{datetime $m.SettledAt}}{{if $m.SettledByName}}，操作人 {{$m.SettledByName}}{{end}}）。
+    如需修改试饮或销售数量，请先撤销结算。
   </div>
+</div>
+{{else}}
+{{end}}
 
-  <div>
-    <div class="card">
-      <div class="card__head">
-        <div class="card__title">{{if $showCost}}本场损益{{else}}本场数据{{end}}</div>
-        <div class="card__actions">
-          {{if $showCost}}{{if $m.IsSettled}}<span class="badge badge--ok">已锁定</span>{{else}}<span class="badge badge--warn">预估值</span>{{end}}{{end}}
+{{if .CanSettle}}
+<div class="card" id="market-actions">
+  <div class="card__body" style="display:flex;gap:12px;align-items:center;flex-wrap:wrap">
+    {{if $m.IsSettled}}
+      <div class="text-2 small" style="flex:1">撤销结算会删除本场产生的库存流水，并按剩余流水重算受影响产品的加权平均成本。</div>
+      {{template "confirm_form" (dict "Action" (printf "/markets/%d/unsettle" $m.ID) "Message" "确定撤销结算？库存将回滚，市集重新变为可编辑状态。" "Class" "" "Icon" "refresh" "Label" "撤销结算")}}
+    {{else}}
+      {{/* 计划中 ⇄ 进行中：以前只有接口没有入口，市集会一直挂着状态改不了 */}}
+      <div class="row-gap">
+        <div class="text-2 small" style="flex:1">
+          <strong>现场状态</strong>：
+          {{if eq $m.Status "planned"}}还没开始（计划中）—— 到了现场点右侧按钮切换成「进行中」，收银台才好记单。
+          {{else}}正在现场（进行中）—— 卖完了记得结算，结算后库存才会扣减。{{end}}
         </div>
+        <form method="post" action="/markets/{{$m.ID}}/status" class="inline">
+          {{if eq $m.Status "planned"}}
+          <input type="hidden" name="status" value="{{.OngoingStatus}}">
+          <button class="btn btn--primary" type="submit">{{template "icon" "play"}}<span>开始（切换为进行中）</span></button>
+          {{else}}
+          <input type="hidden" name="status" value="{{.PlannedStatus}}">
+          <button class="btn" type="submit">{{template "icon" "refresh"}}<span>改回计划中</span></button>
+          {{end}}
+        </form>
       </div>
-      <div class="card__body">
-        {{if $showCost}}
-        <div class="pl">
-          <div class="pl__row">
-            <span class="pl__label">销售额<small>{{$m.SoldQty}} 瓶 · 均价 {{money $m.AvgOrderValue}}</small></span>
-            <span class="pl__val">{{money .Totals.Revenue}}</span>
-          </div>
-          <div class="pl__row pl__row--sub">
-            <span class="pl__label">售出成本</span>
-            <span class="pl__val">−{{money .Totals.CogsSold}}</span>
-          </div>
-          <div class="pl__row">
-            <span class="pl__label strong">毛利</span>
-            <span class="pl__val">{{money .Totals.GrossProfit}} <span class="tiny muted">{{pct .Totals.GrossMargin}}</span></span>
-          </div>
-          <div class="pl__row pl__row--sub">
-            <span class="pl__label">试饮成本<small>试饮 {{$m.TastingQty}} 瓶 · 每瓶 {{money $m.CostPerTasting}}</small></span>
-            <span class="pl__val">−{{money .Totals.TastingCost}}</span>
-          </div>
-          <div class="pl__row pl__row--sub">
-            <span class="pl__label">赠送 / 损耗<small>{{$m.GiftQty}} 瓶赠送 · {{$m.LossQty}} 瓶损耗</small></span>
-            <span class="pl__val">−{{money .Totals.LossCost}}</span>
-          </div>
-          <div class="pl__row pl__row--sub">
-            <span class="pl__label">活动费用</span>
-            <span class="pl__val">−{{money .Totals.ExpenseCost}}</span>
-          </div>
-          <div class="pl__row pl__row--total">
-            <span class="pl__label">净利润</span>
-            <span class="pl__val {{if .Totals.NetProfit.IsNeg}}neg{{else}}pos{{end}}">{{money .Totals.NetProfit}}</span>
-          </div>
-          <div class="pl__row" style="border:0">
-            <span class="pl__label muted">净利率</span>
-            <span class="pl__val muted">{{pct .Totals.NetMargin}}</span>
-          </div>
-        </div>
-        {{else}}
-        <div class="pl">
-          <div class="pl__row">
-            <span class="pl__label">试饮数量</span><span class="pl__val">{{$m.TastingQty}} 瓶</span>
-          </div>
-          <div class="pl__row">
-            <span class="pl__label">销售数量</span><span class="pl__val">{{$m.SoldQty}} 瓶</span>
-          </div>
-          <div class="pl__row">
-            <span class="pl__label">销售额</span><span class="pl__val">{{money .Totals.Revenue}}</span>
-          </div>
-        </div>
-        <div class="alert alert--info small" style="margin-top:12px;margin-bottom:0">
-          {{template "icon" "info"}}
-          <div class="alert__body">你的账号看不到成本与利润，如需查看请联系管理员调整角色。</div>
-        </div>
-        {{end}}
-      </div>
-    </div>
-
-    <div class="card">
-      <div class="card__head"><div class="card__title">关键指标</div></div>
-      <div class="card__body">
-        <dl class="kv">
-          <dt>出库合计</dt><dd>{{$m.OutQty}} 瓶</dd>
-          <dt>带去数量</dt><dd>{{if $m.CarriedQty}}{{$m.CarriedQty}} 瓶{{else}}<span class="muted">未填写</span>{{end}}</dd>
-          <dt>试饮带动倍数</dt><dd>{{if $m.TastingQty}}{{fixed 1 $m.SalesMultiplier}} ×{{else}}<span class="muted">—</span>{{end}}</dd>
-          {{if $showCost}}<dt>日均净利润</dt><dd>{{money $m.NetProfitPerDay}}</dd>{{end}}
-          <dt>销售瓶数</dt><dd>{{$m.SoldQty}} 瓶</dd>
-          <dt>试饮瓶数</dt><dd>{{$m.TastingQty}} 瓶</dd>
-        </dl>
-        <div class="small muted" style="margin-top:12px">
-          「试饮带动倍数」= 销售瓶数 ÷ 试饮瓶数，表示每投入 1 瓶试饮能带动卖出几瓶。
-        </div>
-      </div>
-    </div>
-
-    {{if $showCost}}
-    <div class="card">
-      <div class="card__head"><div class="card__title">成本口径</div></div>
-      <div class="card__body tiny text-2" style="line-height:1.8">
-        市集优先使用<strong>参考成本价</strong>，未填或为零时暂用库存均价，不使用电商成本价。库存流水仍按移动加权平均成本计价。<br>
-        试饮、赠送、损耗都会按同一单位成本计入支出；{{if $m.IsSettled}}本场已结算，成本已锁定，产品改价不会自动改写历史利润。旧场次可能锁定了库存均价，请核对单品成本。{{else}}本场尚未结算，调整产品档案后刷新即可查看新成本。{{end}}
-      </div>
-    </div>
+      <div class="divider"></div>
+      <div class="text-2 small" style="flex:1">确认数量无误后结算：系统会扣减库存（试饮 + 销售 + 赠送 + 损耗），并把本场利润写入报表。</div>
+      <form method="post" action="/markets/{{$m.ID}}/settle" onsubmit="return confirm('确认结算本场市集？结算后库存会立即扣减。')">
+        <button class="btn btn--primary btn--lg" type="submit">{{template "icon" "check"}}<span>结算本场市集</span></button>
+      </form>
     {{end}}
-
+  </div>
+</div>
+{{end}}
     {{if .CanManage}}
     <div class="card card--danger">
       <div class="card__head"><div class="card__title">删除市集</div></div>
@@ -482,7 +413,6 @@
       </div>
     </div>
     {{end}}
-  </div>
 </div>
 {{end}}
 
@@ -511,4 +441,16 @@
   <label>新扣点（%）<input class="input" inputmode="decimal" name="pct_{{.Key}}" placeholder="例如 10" value="{{.Input}}"></label>
   <button type="button" class="btn btn--sm" data-remove-rate>移除</button>
 </div>
+{{end}}
+
+{{define "ms_figures"}}
+  {{$p := .P}}
+  <div data-title="销售">{{$p.SoldQty}}{{if .Cost}}<small>{{money $p.Cogs}}</small>{{end}}</div>
+  <div data-title="试饮">{{$p.TastingQty}}{{if .Cost}}<small>{{money $p.TastingCost}}</small>{{end}}</div>
+  <div data-title="赠送">{{$p.GiftQty}}{{if .Cost}}<small>{{money $p.GiftCost}}</small>{{end}}</div>
+  <div data-title="损耗">{{$p.LossQty}}{{if .Cost}}<small>{{money $p.DamageCost}}</small>{{end}}</div>
+  {{if .Cost}}<div data-title="产品成本"><b>{{money $p.Consumption}}</b></div>{{end}}
+  <div data-title="销售实收">{{money $p.Revenue}}{{if $p.SoldQty}}<small>均价 {{money $p.EffectivePrice}}</small>{{end}}{{if $p.DiscountAmt}}<small>优惠等 {{money $p.DiscountAmt}}</small>{{end}}</div>
+  {{if .Cost}}<div data-title="平台扣点">{{money $p.Fees}}</div>
+  <div data-title="单品利润"><b class="{{if $p.NetProfit.IsNeg}}neg{{else}}pos{{end}}">{{money $p.NetProfit}}</b>{{if $p.Revenue.IsPos}}<small>{{pct $p.Margin}}</small>{{end}}</div>{{end}}
 {{end}}
